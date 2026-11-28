@@ -30,7 +30,7 @@ Decision (owner, 28 Nov 2026): move everything to ROS 2, our own code included, 
 | Florence `relay` | `go2_agx/agx/florence_cmd_relay.py` | `go2_agx_ros2/florence_relay.py` | ported; Docker test passed on Jazzy and Humble (fake :8740): result text, `/florence/objects_3d`, F1 in `list` |
 | `cloud_publisher` (`/cloud_gateway/*`, `odin.*.v1`) | `go2_agx/cloud/` | `go2_agx_ros2/cloud_status.py` (node name `cloud_publisher`), same envelope and payloads | ported; unit tests compare with the recon fixtures; Docker test passed on Jazzy and Humble (`odin.pose.v1` from odometry + TF, status, yolo, florence event). Not run against the JSON schemas in `go2_agx/cloud/schemas` |
 | `yolosvc` :8750, `florence` :8740 (`odin-gpu`) | `go2_agx/agx/docker/Dockerfile.gpu` | **unchanged**: plain HTTP, no ROS | none |
-| ONS2: `map_planner`, NeuPAN, `mission_manager`, `sliding_map`, `pc_to_scan`, `atomic_move` | `ros_ws/src` | `ros2_ws/src` (upstream ROS 2) | upstream verified on Jazzy only: **build on Humble/Orin first** |
+| ONS2: `map_planner`, NeuPAN, `mission_manager`, `sliding_map`, `pc_to_scan`, `atomic_move` | `ros_ws/src` | `ros2_ws/src` (upstream ROS 2) | **builds on Humble aarch64** (28 Nov: all 12 packages of `ros2_ws`, Odin1 driver `f51051f` included, in `ros:humble-ros-base` arm64; two fixes in `2048fba`). Not yet run on the Orin; build with `MAKEFLAGS=-j1` or `-j2` (the compiler runs out of memory at 8 GB with more) |
 | Go2 legs `unitree_control` / `vel_to_sdk` (Unitree SDK2) | `ros_ws/src/unitree_control` | new ROS 2 package (SDK2 already speaks DDS; or `unitree_ros2`). Keep: stand up on start, sit down on stop, zero on timeout | **to do, highest risk** |
 | Safety gate `ons2_safety_gate_ros1.py` | `ros_ws/scripts/` | ROS 2 port, same 3 s rule (pose, lidar, TF quiet → cancel + zero) | to do; test it this time (the guide says "not tested") |
 | `launch_gate.py`, `go2_body_marker.py`, `yolo_debug_compress.py` | `ros_ws/scripts/`, `scripts/` | ROS 2 ports | to do |
@@ -67,7 +67,7 @@ and running the ROS 1 start scripts. Keep both sets of images on the Go2 until s
 
 ## Open questions
 
-- Does ONS2's ROS 2 workspace build and run on Humble/aarch64? Upstream verified only Jazzy, in sim.
+- ~~Does ONS2's ROS 2 workspace build on Humble/aarch64?~~ It builds (28 Nov, see the table). Still open: does it **run** on the Orin with the real Odin1 (L4T image, USB, relocalization)?
 - Leg bridge: reuse `unitree_ros2`, or write a small rclcpp node on SDK2? Pick whichever keeps the
   stand/sit/timeout behaviour of `unitree_control`.
 - Pulse and our nodes on one DDS domain: the domain ID and the Fast DDS profile (`fastdds_udp.xml`
