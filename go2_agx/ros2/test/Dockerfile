@@ -1,4 +1,4 @@
-# Test image for go2_agx_ros2 (ROS 2 port of the Go2 perception/command nodes).
+# Test image for go2_agx_ros2 (ROS 2 port of the Go2 perception/command nodes, safety gate) and go2_leg_bridge.
 # Build from the repository root:
 #   docker build -f go2_agx/ros2/test/Dockerfile --build-arg ROS_DISTRO=jazzy -t go2-agx-ros2-test:jazzy .
 #   docker build -f go2_agx/ros2/test/Dockerfile --build-arg ROS_DISTRO=humble -t go2-agx-ros2-test:humble .
@@ -19,8 +19,12 @@ WORKDIR /ws
 COPY ros2_ws/src/nav_interfaces src/nav_interfaces
 COPY ros2_ws/src/atomic_move src/atomic_move
 COPY ros2_ws/src/go2_agx_ros2 src/go2_agx_ros2
+COPY ros2_ws/src/go2_leg_bridge src/go2_leg_bridge
+# go2_leg_bridge without Unitree SDK2: only the fake-SDK node (the real one: Dockerfile.sdk).
+# MAKEFLAGS=-j2: the compiler runs out of memory in an 8 GB Docker VM with more.
 RUN . /opt/ros/${ROS_DISTRO}/setup.sh \
-    && colcon build --packages-select nav_interfaces atomic_move go2_agx_ros2 --event-handlers console_cohesion+ \
-       2>&1 | tail -n 30
+    && MAKEFLAGS=-j2 colcon build --packages-select nav_interfaces atomic_move go2_agx_ros2 go2_leg_bridge \
+       --event-handlers console_cohesion+ 2>&1 | tail -n 30 \
+    && test -x install/go2_leg_bridge/lib/go2_leg_bridge/go2_leg_bridge_fake
 COPY go2_agx/ros2/test /test
 CMD ["bash", "/test/inside_test.sh"]

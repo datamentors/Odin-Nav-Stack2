@@ -27,5 +27,16 @@ python3 /test/check_rosbridge.py $OUT
 E2E=$?
 echo "== black box (follow_blackbox.log, first lines)"; head -n 8 $LOG/follow_blackbox.log 2>/dev/null
 if [ $E2E -ne 0 ] || [ $UNIT -ne 0 ]; then echo "== perception.log (tail)"; tail -n 60 $LOG/perception.log; fi
-echo "== RESULT unit=$UNIT e2e=$E2E"
-[ $UNIT -eq 0 ] && [ $E2E -eq 0 ]
+echo "== stop perception stubs and nodes"
+pkill -INT -f go2_agx_perception.launch.py; pkill -INT -f rosbridge_websocket; pkill -f /test/stubs/; sleep 3
+echo "== go2_leg_bridge unit tests (gtest, fake SDK)"
+cd /ws && colcon test --packages-select go2_leg_bridge --event-handlers console_direct+ 2>&1 \
+  | grep -E "^\[ *(RUN|OK|FAILED|PASSED|==========) *\]|tests? (passed|failed)" | grep -v "^\[ RUN" | tail -n 20
+colcon test-result --test-result-base build/go2_leg_bridge --verbose 2>&1 | tail -n 3
+colcon test-result --test-result-base build/go2_leg_bridge >/dev/null 2>&1
+LEGUNIT=$?
+echo "== leg bridge (fake SDK) + safety gate + launch_gate, end-to-end"
+python3 /test/check_legs_gate.py $OUT
+LEGS=$?
+echo "== RESULT unit=$UNIT e2e=$E2E leg_unit=$LEGUNIT legs_gate=$LEGS"
+[ $UNIT -eq 0 ] && [ $E2E -eq 0 ] && [ $LEGUNIT -eq 0 ] && [ $LEGS -eq 0 ]

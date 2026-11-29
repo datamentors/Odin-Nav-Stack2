@@ -1,0 +1,30 @@
+# Builds go2_leg_bridge against the REAL Unitree SDK2 (prebuilt libunitree_sdk2.a + its CycloneDDS 0.10.2) and
+# smoke-tests the real node without a robot (--network none, enable_motion false: no motion call is made).
+# Build from the repository root (arm64 host = aarch64 SDK libraries, the same files the Go2's Orin uses):
+#   docker build -f go2_agx/ros2/test/Dockerfile.sdk --build-arg ROS_DISTRO=humble -t go2-leg-bridge-sdk:humble .
+#   docker run --rm --network none go2-leg-bridge-sdk:humble
+ARG ROS_DISTRO=humble
+FROM ros:${ROS_DISTRO}-ros-base
+ARG ROS_DISTRO
+ENV DEBIAN_FRONTEND=noninteractive
+# rmw_cyclonedds_cpp is installed on purpose: it puts a second libddsc.so.0 in /opt/ros/<distro>/lib, the clash
+# the node's DT_RPATH must win (checked in sdk_smoke.sh).
+RUN apt-get update && apt-get install -y --no-install-recommends git cmake build-essential binutils \
+      ros-${ROS_DISTRO}-rmw-cyclonedds-cpp \
+    && rm -rf /var/lib/apt/lists/*
+# github.com/unitreerobotics/unitree_sdk2 (BSD-3-Clause), pinned
+ARG UNITREE_SDK2_REV=b7fec60
+RUN git clone -q https://github.com/unitreerobotics/unitree_sdk2.git /tmp/unitree_sdk2 \
+    && git -C /tmp/unitree_sdk2 checkout -q ${UNITREE_SDK2_REV} \
+    && cmake -S /tmp/unitree_sdk2 -B /tmp/unitree_sdk2/build -DBUILD_EXAMPLES=OFF \
+       -DCMAKE_INSTALL_PREFIX=/opt/unitree_robotics \
+    && cmake --build /tmp/unitree_sdk2/build --target install -j2 \
+    && rm -rf /tmp/unitree_sdk2
+WORKDIR /ws
+COPY ros2_ws/src/go2_leg_bridge src/go2_leg_bridge
+RUN . /opt/ros/${ROS_DISTRO}/setup.sh \
+    && MAKEFLAGS=-j2 colcon build --packages-select go2_leg_bridge --cmake-args -DGO2_LEG_BRIDGE_REQUIRE_SDK=ON \
+       --event-handlers console_cohesion+ 2>&1 | tail -n 30 \
+    && test -x install/go2_leg_bridge/lib/go2_leg_bridge/go2_leg_bridge_node
+COPY go2_agx/ros2/test/sdk_smoke.sh /test/sdk_smoke.sh
+CMD ["bash", "/test/sdk_smoke.sh"]

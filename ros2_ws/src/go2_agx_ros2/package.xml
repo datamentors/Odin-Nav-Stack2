@@ -4,7 +4,7 @@
   <name>go2_agx_ros2</name>
   <version>0.1.0</version>
   <description>Datamentors Go2 perception and command nodes (YOLO detector client, yolo_cmd_bridge, Florence-2 relay,
-    cloud status) ported from ROS 1 Noetic to ROS 2 (Humble and Jazzy). The models stay in ROS-free HTTP services.</description>
+    cloud status, ONS2 safety gate, launch_gate) ported from ROS 1 Noetic to ROS 2 (Humble and Jazzy). The models stay in ROS-free HTTP services.</description>
   <maintainer email="7281303+ElianoMarques@users.noreply.github.com">Datamentors</maintainer>
   <license>GPL-3.0-only</license>
 

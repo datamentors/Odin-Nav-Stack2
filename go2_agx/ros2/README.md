@@ -1,6 +1,6 @@
 # Go2 perception and command nodes on ROS 2 (`go2_agx_ros2`)
 
-Status, 28 Nov 2026: ported and tested in Docker (stubs, no robot, no Isaac) on **Jazzy** (Ubuntu 24.04,
+Status, 28 Nov 2026 (leg bridge and safety gate: 29 Nov, §6): ported and tested in Docker (stubs, no robot, no Isaac) on **Jazzy** (Ubuntu 24.04,
 Python 3.12) and **Humble** (Ubuntu 22.04, Python 3.10). Not run on the real Go2 or in Isaac Sim yet.
 
 The ROS 1 originals are unchanged and still run on the real Go2. The ROS 2 package is
@@ -239,3 +239,80 @@ Small behaviour notes: an exception while handling a `/yolo/command` is now answ
 (`> cmd\nError: ...`) instead of dying silently in its thread; `send` with no number on `/florence/command`
 answers the usage instead of failing silently; the detector skips 3D (with a warning) when the depth image
 size differs from the colour image instead of reading clipped pixels.
+
+## 6. Leg bridge (`go2_leg_bridge`) and safety gate (`safety_gate`, `launch_gate`)
+
+Status 29 Nov 2026: ported and tested **without a robot** (fake SDK in Docker, Jazzy and Humble; real Unitree SDK2
+build and start on both). Nothing has run on the Go2 yet: the checklist for the robot is in
+`go2_agx/ROS2_MIGRATION.md` ("On the robot").
+
+### 6.1 Design choice: small rclcpp node on Unitree SDK2 (not `unitree_ros2`)
+
+Primary sources read: `unitreerobotics/unitree_sdk2` @ `b7fec60` (README, CMake, `sport_client.hpp`, `sport_api.hpp`,
+`thirdparty/include/dds/version.h`) and `unitreerobotics/unitree_ros2` @ `668d1ec` (README, `setup.sh`, examples).
+
+- **SDK2** ships `libunitree_sdk2.a` for aarch64 and x86_64 plus its own CycloneDDS **0.10.2** (`libddsc.so.0`,
+  `libddscxx.so.0`). `SportClient` gives exactly the calls ROS 1 used (`StandUp`, `BalanceStand`, `FreeWalk`,
+  `FreeAvoid`, `ClassicWalk`, `Move`, `StopMove`, `StandDown`), with return codes.
+- **`unitree_ros2`** has no SportClient node: you publish `unitree_api/msg/Request` (api_id 1008 = Move, JSON
+  parameters) and it requires the **whole ROS 2 process to run on `rmw_cyclonedds_cpp`** with `CYCLONEDDS_URI` bound
+  to the robot NIC (its `setup.sh`). Our stack (ONS2, Pulse, `fastdds_udp.xml`) runs on Fast DDS; moving the graph to
+  Cyclone or mixing RMWs in one domain is a larger and riskier change, and we would re-implement the RPC/return-code
+  handling SportClient already does.
+- So: the ROS 1 design kept, ROS 2 on the outside. ROS 2 (default Fast DDS, any `ROS_DOMAIN_ID`) and the SDK's own
+  CycloneDDS (domain 0, robot NIC) are **two separate DDS stacks in one process**, as roscpp + SDK2 were in ROS 1.
+  Recommendation: `ROS_DOMAIN_ID` not 0, so Fast DDS does not discover the Go2's internal participants.
+- **Library clash, handled:** a ROS install with `rmw_cyclonedds_cpp` has its own `libddsc.so.0` (0.10.5) on
+  `LD_LIBRARY_PATH`. The node is linked with `DT_RPATH` = the SDK lib dir (`--disable-new-dtags`), which wins over
+  `LD_LIBRARY_PATH`; `ldd` shows the SDK's libraries on both distros. The node also started and stopped with
+  `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` (ROS and SDK then share the SDK's 0.10.2), but that is not the supported setup.
+- SDK calls sit behind a small interface (`include/go2_leg_bridge/sport_api.hpp`); the logic
+  (`bridge_core.cpp`, no ROS) is unit-tested with `FakeSportApi`, which records every call.
+
+### 6.2 Behaviour (ROS 1 -> ROS 2)
+
+| | ROS 1 `unitree_vel_controller` | ROS 2 `go2_leg_bridge` |
+|---|---|---|
+| Node | `vel_to_sdk`, respawn 3 s | same name, same respawn (`respawn:=false` to disable). A respawn stands up again |
+| Opt-in | `ons2_start.sh --with-bridge` launched it at all | `enable_motion:=true` (default **false**: connects and publishes the state, never stands/moves/sits) |
+| Start | SDK init, StandUp, 1 s, BalanceStand, 1 s, FreeWalk, FreeAvoid(false) | same order and pauses (`stand_on_start`, `free_walk`, `free_avoid`, `settle_sec`) |
+| `/cmd_vel` | `Move(linear.x, linear.y, angular.z)`, no limit | same, clamped per axis: `max_linear_vel` 0.625 (vx, vy), `max_angular_vel` 0.875 (= `robots/go2/robot.yaml` bridge.common, = NeuPAN `max_speed`); non-finite -> zero. Subscription best effort depth 1 (matches reliable and best-effort publishers) |
+| Stale `/cmd_vel` | **nothing** (relied on the planner and the Go2 firmware) | after `cmd_vel_timeout` 0.5 s (profile value): `Move(0,0,0)` once, retried each 50 ms tick until the SDK returns 0 |
+| Stop | SIGINT/SIGTERM handler called StopMove + StandDown inside the signal handler | rclcpp's handler ends spin, then StopMove + StandDown from main (`sit_on_stop`). launch waits 30 s before SIGTERM |
+| Extras | `/unitree/classic_walk_mode` (SetBool), `/unitree/sport_mode_state` (Float32MultiArray, 19 values) | same names, same layout |
+| NIC | `UNITREE_NETWORK_INTERFACE`, 192.168.123.x, eth0, eth10 | same (`network_interface:=auto`) |
+| SDK RPC timeout | 10 s | 10 s (`sdk_timeout_sec`) |
+
+Run: `ros2 launch go2_leg_bridge go2_leg_bridge.launch.py [enable_motion:=true]`; dry run without SDK:
+`fake:=true enable_motion:=true fake_call_log:=/tmp/calls.log`.
+
+### 6.3 Safety gate and launch gate
+
+`ros2 run go2_agx_ros2 safety_gate` (node `ons2_safety_gate`): same rule as ROS 1 (odometry `/odin1/odometry`,
+`/scan` with at least 5 ranges in (0.05, 30) m, TF `map -> base_link`; quiet > 3 s after a 10 s grace
+(`ONS2_SAFETY_STARTUP_GRACE_SEC` or `startup_grace_sec`); checked at 1 Hz, so a trip comes 3-4 s after the last message).
+Actions, once per trip: `/neupan/stop` (Empty, reliable depth 1, as mission_manager), `/sru/cmd_vel_enable` false
+(transient_local = ROS 1 latch), `/waypoint_manager/cancel` (Trigger, async; warns if the service is absent), zero
+`/cmd_vel` at 20 Hz until all streams are back. Topic names are parameters (ROS 1 read stop/enable from
+`/mission_manager/*`; ROS 2 has no global parameters). Upstream `ros2_ws/scripts/node_health_monitor.py` has a
+similar gate built in; run one or the other, not both.
+
+`ros2 run go2_agx_ros2 launch_gate --wait-topic T --timeout S | --wait-tf P C --timeout S [--soft]`: same texts
+(`topic-ready`, `tf-ready`, `...-timeout`) and exit codes (0/1/2) as ROS 1, so the start scripts' `ons2_wait_for` greps work.
+
+### 6.4 Tests (29 Nov 2026, Docker arm64, `--network none`)
+
+`go2_agx/ros2/test/run_test.sh` now also builds `go2_leg_bridge` (fake SDK only) and runs, after the perception test:
+`colcon test` of `go2_leg_bridge` (gtest, 13 tests) and `check_legs_gate.py` (34 checks). Results, Jazzy and Humble:
+unit 40 passed (31 + 9 gate), perception e2e 27/27, leg gtest 13/13, legs+gate 34/34.
+Measured: stale zero 0.541 s (Jazzy) / 0.517 s (Humble) after the last `/cmd_vel`; gate cancel after odometry /
+scan / TF loss 3.81 / 4.05 / 3.99 s (Jazzy), 3.05 / 3.05 / 3.07 s (Humble); 20-21 zero `/cmd_vel` per second.
+
+Real SDK: `Dockerfile.sdk` + `sdk_smoke.sh` (SDK2 `b7fec60`, `-DGO2_LEG_BRIDGE_REQUIRE_SDK=ON`, `MAKEFLAGS=-j2`):
+builds on Humble (gcc 11.4) and Jazzy (gcc 13.3), `ldd` shows `/opt/unitree_robotics/lib/libddsc.so.0`, the node
+starts on `lo` with `enable_motion:=false` and exits 0 on SIGINT. This build found a real bug before the robot
+did: constructing `SportClient` before `ChannelFactory::Init` segfaults inside the SDK; the client is now created
+in `Init()`.
+
+Not proven without the robot: the SDK talking to a real Go2 (RPC return codes, timing), what the Go2 does when Move
+stops arriving (crash case), StandDown from a walk, the gate against the real Odin1 driver's QoS and rates.
