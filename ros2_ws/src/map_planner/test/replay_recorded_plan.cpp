@@ -22,6 +22,7 @@
 #include <stdexcept>
 
 #include <tf2_msgs/msg/tf_message.hpp>
+#include <rclcpp/serialization.hpp>  // Humble does not include it through rclcpp.hpp
 
 template <class Message>
 Message readCdr(const std::string& filename) {

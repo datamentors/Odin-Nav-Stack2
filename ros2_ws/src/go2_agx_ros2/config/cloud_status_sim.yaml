@@ -1,0 +1,34 @@
+# cloud_status settings for the Isaac Sim Go2 (same layout as go2_agx/cloud/config/cloud_publisher.yaml).
+# Rates are per message kind (Hz); 0 turns a kind off. No AWS here: the Pulse cloud_gateway forwards the strings.
+identity:
+  robot_id: unitree-go2-sim-000     # the sim's own identity (AWS IoT thing pulse-dev-unitree-go2-sim-000)
+  env: dev
+  fleet: madeira-lab
+  source: odin_cloud_publisher
+  schema_version: "1.0.0"
+map_name: ""                        # empty = env ONS2_MAP, else the map server's yaml_filename
+map_name_node: /map_server
+map_name_param: yaml_filename
+base_frame: odin1_base_link         # odin.pose.v1 is the SENSOR pose, as on the robot
+map_frame: map
+camera_frame: camera_link          # Odin1 optical frame (driver TF lidar_link -> camera_link), as ROS 1
+tf_max_age_s: 1.0
+rates_hz:
+  pose: 2.0
+  yolo_max: 2.0
+  yolo_refresh_s: 10.0
+  status_refresh_s: 10.0
+  nav_active_refresh_s: 2.0
+  min_status_interval_s: 1.0
+max_objects: 50
+topics:
+  odometry: /odin1/odometry
+  map: /map
+  nav_status: /waypoint_manager/status
+  yolo_3d: /yolo_detections_3d
+  yolo_names: /yolo_class_names
+  florence: /florence/objects_3d
+out:
+  telemetry: /cloud_gateway/telemetry
+  status: /cloud_gateway/status
+  events: /cloud_gateway/events

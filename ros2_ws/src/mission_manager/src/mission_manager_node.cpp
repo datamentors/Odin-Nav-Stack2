@@ -379,7 +379,7 @@ MissionManager::MissionManager(const rclcpp::Node::SharedPtr &node) : node_(node
   plan_client_ = node_->create_client<nav_interfaces::srv::PlanPath>(
       plan_service_name_, rmw_qos_profile_services_default, cb_group_clients_);
   validate_path_client_ = node_->create_client<nav_interfaces::srv::ValidatePath>(
-      "/map_planner/validate_path", rclcpp::ServicesQoS(), cb_group_clients_);
+      "/map_planner/validate_path", rmw_qos_profile_services_default, cb_group_clients_);  // Humble has no QoS overload
   if (local_planner_mode_ == "action" && navigation_mode_ == "replan_periodic") {
     rclcpp::SubscriptionOptions safety_opts;
     safety_opts.callback_group = cb_group_clients_;
