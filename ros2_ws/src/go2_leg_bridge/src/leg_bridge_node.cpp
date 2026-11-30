@@ -11,6 +11,7 @@
 #include "leg_bridge_node.hpp"
 
 #include <chrono>
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <thread>
@@ -144,17 +145,30 @@ int RunLegBridge(int argc, char ** argv, const ApiFactory & factory)
   // rclcpp's default signal handler covers SIGINT and SIGTERM: spin() returns, then we stop and sit
   // from the main thread (ROS 1 called the SDK from inside the signal handler).
   rclcpp::init(argc, argv);
-  auto node = std::make_shared<LegBridgeNode>();
+  std::shared_ptr<LegBridgeNode> node;
   int rc = 0;
-  if (!node->Setup(factory(*node))) {
-    RCLCPP_FATAL(node->get_logger(), "leg bridge failed to start");
-    rc = 1;
-  } else {
+  bool up = false;
+  try {
+    node = std::make_shared<LegBridgeNode>();
+    up = node->Setup(factory(*node));
+    if (!up) {
+      RCLCPP_FATAL(node->get_logger(), "leg bridge failed to start");
+      rc = 1;
+    }
+  } catch (const std::exception & e) {
+    // SIGINT/SIGTERM during start-up (the stand-up takes seconds) invalidates the context, and creating the
+    // next ROS entity throws. Do not abort: fall through to stop and sit (if the legs already stood up).
+    if (rclcpp::ok()) {throw;}  // not a shutdown: a real error
+    std::fprintf(stderr, "[vel_to_sdk] start-up interrupted by shutdown (%s)\n", e.what());
+  }
+  if (up) {
     rclcpp::spin(node);
   }
-  RCLCPP_WARN(node->get_logger(), "shutting down: stop and sit");
-  node->ShutdownLegs();
-  node.reset();
+  if (node) {
+    RCLCPP_WARN(node->get_logger(), "shutting down: stop and sit");
+    node->ShutdownLegs();
+    node.reset();
+  }
   if (rclcpp::ok()) {rclcpp::shutdown();}
   return rc;
 }

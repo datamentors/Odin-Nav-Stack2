@@ -69,6 +69,13 @@ def wait_for(pred, timeout, step=0.05):
     return pred()
 
 
+def bridge_ready(logname, timeout=20.0):
+    """The bridge's own 'ready' line. Counting /cmd_vel subscribers is not enough: the bridge of the previous
+    step can still be listed for a moment after it exited."""
+    path = os.path.join(LOG, logname)
+    return wait_for(lambda: os.path.exists(path) and "vel_to_sdk ready" in open(path).read(), timeout)
+
+
 def main():
     os.makedirs(LOG, exist_ok=True)
     rclpy.init()
@@ -135,6 +142,7 @@ def main():
     print("== B. leg bridge without enable_motion (the ROS 1 'no --with-bridge'), stop with SIGTERM", flush=True)
     lb = os.path.join(LOG, "calls_b.log")
     pb = start([FAKE, "--ros-args", "-p", "fake_call_log:=" + lb], "bridge_b.log")
+    bridge_ready("bridge_b.log")
     wait_for(lambda: node.count_subscribers("/cmd_vel") >= 1, 10)
     publish_for(twist(0.3, 0.0, 0.0), 1.0)
     rc = stop(pb, signal.SIGTERM)
@@ -146,12 +154,24 @@ def main():
     lc = os.path.join(LOG, "calls_c.log")
     pc = start([FAKE, "--ros-args", "-p", "enable_motion:=true", "-p", "settle_sec:=0.2", "-p",
                 "fake_call_log:=" + lc], "bridge_c.log")
+    bridge_ready("bridge_c.log")
     wait_for(lambda: node.count_subscribers("/cmd_vel") >= 1, 10)
     publish_for(twist(0.2, 0.0, 0.0), 0.5)
     rc = stop(pc, signal.SIGTERM)
     seq = [c for _, c in calls(lc)]
     check("C1 SIGTERM -> StopMove, StandDown", seq[-2:] == ["StopMove", "StandDown"] and rc == 0,
           "rc %s, last %s" % (rc, seq[-3:]))
+
+    # SIGTERM in the middle of the stand-up (2 s pauses): the node must not abort, it must still sit
+    lc2 = os.path.join(LOG, "calls_c2.log")
+    pc2 = start([FAKE, "--ros-args", "-p", "enable_motion:=true", "-p", "settle_sec:=2.0", "-p",
+                 "fake_call_log:=" + lc2], "bridge_c2.log")
+    wait_for(lambda: any(c == "StandUp" for _, c in calls(lc2)), 20)
+    time.sleep(0.5)
+    rc = stop(pc2, signal.SIGTERM)
+    seq = [c for _, c in calls(lc2)]
+    check("C2 SIGTERM during the stand-up -> no abort, StopMove, StandDown", seq[-2:] == ["StopMove", "StandDown"]
+          and rc == 0, "rc %s, calls %s" % (rc, seq))
 
     # ------------------------------------------------------------------ D: safety gate + bridge
     print("== D. safety gate (grace 2 s) + leg bridge: kill odometry, scan, TF", flush=True)
