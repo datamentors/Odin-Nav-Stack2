@@ -59,11 +59,12 @@ std::string ResolveNetworkInterface(const std::string & requested)
 
 struct SdkSportApi::Impl
 {
+  // Declared first so it is destroyed last: the SDK thread calls it until state_sub is gone.
+  StateCallback state_cb;
   // Created in Init(), AFTER ChannelFactory::Init: constructing a SportClient before the factory is initialised
   // segfaults inside the SDK (found with the real SDK2 in Docker; ROS 1 initialised the factory first in main).
   std::unique_ptr<unitree::robot::go2::SportClient> client;
   std::unique_ptr<unitree::robot::ChannelSubscriber<unitree_go::msg::dds_::SportModeState_>> state_sub;
-  StateCallback state_cb;
 };
 
 SdkSportApi::SdkSportApi(const std::string & network_interface, double timeout_sec)
