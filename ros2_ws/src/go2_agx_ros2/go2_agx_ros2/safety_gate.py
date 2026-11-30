@@ -99,8 +99,11 @@ def main(args=None):
     node = SafetyGate()
     try:
         rclpy.spin(node)
-    except (KeyboardInterrupt, Exception):  # noqa: BLE001 (ExternalShutdownException is Jazzy-only)
+    except KeyboardInterrupt:
         pass
+    except Exception:  # noqa: BLE001
+        if rclpy.ok():
+            raise  # a real error: traceback and exit code 1 (only an error during shutdown is swallowed)
     finally:
         node.destroy_node()
         if rclpy.ok():

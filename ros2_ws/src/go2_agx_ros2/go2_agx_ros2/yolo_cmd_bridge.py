@@ -667,8 +667,11 @@ def main(args=None):
     ex.add_node(node)
     try:
         ex.spin()
-    except (KeyboardInterrupt, Exception):  # noqa: BLE001
+    except KeyboardInterrupt:
         pass
+    except Exception:  # noqa: BLE001
+        if rclpy.ok():
+            raise  # a real error: traceback and exit code 1 (only an error during shutdown is swallowed)
     finally:
         node.destroy_node()
         if rclpy.ok():

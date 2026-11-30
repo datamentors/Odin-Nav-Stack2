@@ -58,6 +58,9 @@ public:
   ~LegBridgeNode() override
   {
     if (core_) {core_->Shutdown();}
+    // The SDK thread calls state_pub_ (declared after api_, so destroyed before it): stop the SDK first.
+    core_.reset();
+    api_.reset();
   }
 
   bool Setup(std::unique_ptr<SportApi> api)
