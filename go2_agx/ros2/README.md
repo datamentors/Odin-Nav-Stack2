@@ -58,7 +58,7 @@ Robot profile for the ONS2 ROS 2 bringup in sim: `robots/go2_agx_sim/robot.yaml`
 go2_agx/ros2/test/run_test.sh            # jazzy and humble; or: run_test.sh jazzy
 ```
 
-`go2_agx/ros2/test/`: `Dockerfile` (FROM `ros:<distro>-ros-base` + vision_msgs, tf2_ros, rosbridge_server,
+`go2_agx/ros2/test/`: `Dockerfile` (two stages, `test` and `sdk`; `test` is FROM `ros:<distro>-ros-base` + vision_msgs, tf2_ros, rosbridge_server,
 cv-bridge; builds `nav_interfaces`, `atomic_move`, `go2_agx_ros2`; clones Odin-perception @ `9bc24a0`),
 `inside_test.sh`, `check_rosbridge.py` (talks only through rosbridge `:9090`, as the supervisor does) and
 `stubs/` (fake `:8750` that returns one person box and one ignored airplane box, fake `:8740`, stub ONS2
@@ -308,7 +308,7 @@ unit 40 passed (31 + 9 gate), perception e2e 27/27, leg gtest 13/13, legs+gate 3
 Measured: stale zero 0.541 s (Jazzy) / 0.517 s (Humble) after the last `/cmd_vel`; gate cancel after odometry /
 scan / TF loss 3.81 / 4.05 / 3.99 s (Jazzy), 3.05 / 3.05 / 3.07 s (Humble); 20-21 zero `/cmd_vel` per second.
 
-Real SDK: `Dockerfile.sdk` + `sdk_smoke.sh` (SDK2 `b7fec60`, `-DGO2_LEG_BRIDGE_REQUIRE_SDK=ON`, `MAKEFLAGS=-j2`):
+Real SDK: stage `sdk` of the Dockerfile + `sdk_smoke.sh` (SDK2 `b7fec60`, `-DGO2_LEG_BRIDGE_REQUIRE_SDK=ON`, `MAKEFLAGS=-j2`):
 builds on Humble (gcc 11.4) and Jazzy (gcc 13.3), `ldd` shows `/opt/unitree_robotics/lib/libddsc.so.0`, the node
 starts on `lo` with `enable_motion:=false` and exits 0 on SIGINT. This build found a real bug before the robot
 did: constructing `SportClient` before `ChannelFactory::Init` segfaults inside the SDK; the client is now created
@@ -397,7 +397,7 @@ Everything above was tested with a fake SDK and in Docker; the robot checks are 
 stand first (legs off the ground), remote in hand, then on a clear floor. Stop at the first surprise.
 
 **Before.** Build on the Orin (Humble): Unitree SDK2 at `b7fec60` installed in `/opt/unitree_robotics` (as in
-`go2_agx/ros2/test/Dockerfile.sdk`), then `MAKEFLAGS=-j2 colcon build --packages-select go2_leg_bridge go2_agx_ros2
+stage `sdk` of `go2_agx/ros2/test/Dockerfile`), then `MAKEFLAGS=-j2 colcon build --packages-select go2_leg_bridge go2_agx_ros2
 --cmake-args -DGO2_LEG_BRIDGE_REQUIRE_SDK=ON`. Keep the ROS 1 `ons2-go2` stack **stopped** (two bridges must never
 drive the legs). Use the default RMW (Fast DDS) and a `ROS_DOMAIN_ID` other than 0 (the Go2's own DDS is domain 0).
 
