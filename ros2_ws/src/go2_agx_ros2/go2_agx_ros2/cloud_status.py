@@ -94,7 +94,7 @@ class CloudStatus(Node):
         self.map_part = self.nav_part = None
         self.status_dirty = False
         self.map_name = cfg.get("map_name") or os.environ.get("ONS2_MAP") or "unknown"
-        self._param_pending = False
+        self._param_fut = None
         self._param_next = 0.0
 
         self.tfbuf = tf2_ros.Buffer()
@@ -133,18 +133,22 @@ class CloudStatus(Node):
 
     def resolve_map_name(self):
         """ROS 1 read the global parameter /map_planner/map_file_name. ROS 2 has no global parameters: ask the
-        map server's yaml_filename (non-blocking, retried every 5 s while the name is unknown)."""
-        if self.map_name != "unknown" or self.param_cli is None or self._param_pending:
+        map server's yaml_filename (non-blocking, retried every 5 s while the name is unknown; a call that got
+        no answer is dropped, so a map server that died mid-call does not block the retries)."""
+        if self.map_name != "unknown" or self.param_cli is None:
             return
         now = time.time()
         if now < self._param_next or not self.param_cli.service_is_ready():
             return
         self._param_next = now + 5.0
-        self._param_pending = True
-        fut = self.param_cli.call_async(GetParameters.Request(names=[self.cfg["map_name_param"]]))
+        if self._param_fut is not None and not self._param_fut.done():
+            try:
+                self.param_cli.remove_pending_request(self._param_fut)
+            except Exception:  # noqa: BLE001
+                pass
+        fut = self._param_fut = self.param_cli.call_async(GetParameters.Request(names=[self.cfg["map_name_param"]]))
 
         def done(f):
-            self._param_pending = False
             try:
                 v = f.result().values[0].string_value
             except Exception:  # noqa: BLE001

@@ -18,6 +18,9 @@ Differences from ROS 1 (all on purpose, see go2_agx/ros2/README.md):
     frame_id, when set, wins (as in ROS 1). Do NOT point it at ONS2's static odin1_camera_link: its rotation
     is the inverse of the optical one (see go2_agx/ros2/README.md).
   - The /cmd_vel black box names the publisher nodes of /cmd_vel (ROS 2 has no callerid per message).
+  - Three ROS 1 bugs fixed: 'stop' no longer waits for a command that is still planning (and that command then
+    starts no motion); 'follow N' while following replaces the old follow loop instead of running a second one;
+    a single 'go N' / 'go F1' ends follow mode first, as the several-stops 'go' already did.
 """
 import json
 import logging
@@ -82,9 +85,11 @@ class YoloCmdBridge(Node):
         self.numbered = []
         self.follow = {"on": False, "cls": None, "x": 0.0, "y": 0.0, "seen": 0.0, "searching": False,
                        "moving": False, "locked": False, "turning": False, "turned_at": 0.0, "prev": None,
-                       "cmd_at": 0.0}
+                       "cmd_at": 0.0, "gen": 0}
         self.flo = {"objs": [], "phrase": "", "t": 0.0}
-        self.lock = threading.Lock()
+        self.lock = threading.Lock()      # one command at a time, except 'stop'
+        self.stop_gen = 0                 # +1 on every stop: a command that started earlier must not move
+        self._cmd_gen = 0
         self.last_cv = {}
 
         self.tfb = tf2_ros.Buffer()
@@ -219,6 +224,8 @@ class YoloCmdBridge(Node):
     def reachable_goal(self, ox, oy, rx, ry, standoff):
         last = "no candidate"
         for gx, gy, yaw, d, da in G.goal_candidates(ox, oy, rx, ry, standoff):
+            if self.stopped():
+                return None, "cancelled by 'stop'"
             g = self.pose_stamped(gx, gy, yaw)
             try:
                 res = self.plan(g)
@@ -351,7 +358,19 @@ class YoloCmdBridge(Node):
         self.stop_pub.publish(Empty())
         return was
 
+    def stopped(self):
+        """True when a stop came after the running command started: that command must not start any motion."""
+        return self.stop_gen != self._cmd_gen
+
+    def end_follow(self):
+        """A new goal or mission replaces follow mode."""
+        if self.follow["on"]:
+            self.follow.update(on=False, moving=False)
+            self.set_dynamic(False)
+            self.blackbox("FOLLOW END: replaced by a new goal")
+
     def stop_all(self, reason):
+        self.stop_gen += 1
         was = self.halt_everything()
         self.blackbox("STOP (%s) follow_was_on=%s" % (reason, was))
         self.say("> stop\n" + reason)
@@ -413,12 +432,12 @@ class YoloCmdBridge(Node):
         self.blackbox("FOLLOW TURN start %+.0f deg" % deg)
         threading.Thread(target=run, daemon=True).start()
 
-    def follow_loop(self):
+    def follow_loop(self, gen):
         f = self.follow
         period = 1.0 / FOLLOW_HZ
-        while rclpy.ok() and f["on"]:
+        while rclpy.ok() and f["on"] and f["gen"] == gen:   # a newer 'follow N' ends this loop
             time.sleep(period)
-            if not f["on"]:
+            if not f["on"] or f["gen"] != gen:
                 break
             try:
                 rx, ry, ryaw = self.robot_pose()
@@ -534,12 +553,13 @@ class YoloCmdBridge(Node):
         if not wps:
             self.say("> %s\nNo reachable stop:\n%s" % (cmd, "\n".join(lines)))
             return
-        if self.follow["on"]:
-            self.follow["on"] = False
-            self.set_dynamic(False)
+        self.end_follow()
         try:
             self.cancel()
             time.sleep(0.5)
+            if self.stopped():
+                self.say("> %s\nCancelled: 'stop' arrived while planning." % cmd)
+                return
             if self._cli_start is None:
                 self._cli_start = self.create_client(StartMission, "/waypoint_manager/start_mission",
                                                      callback_group=self.cb)
@@ -564,12 +584,19 @@ class YoloCmdBridge(Node):
         if c["kind"] == "empty":
             return
         cmd, low = c["cmd"], c["low"]
+        if c["kind"] == "stop":   # never queued behind a command that is still planning (ROS 1 queued it)
+            self._run(c, cmd, low)
+            return
         with self.lock:
-            try:
-                self._handle(c, cmd, low)
-            except Exception as e:  # noqa: BLE001  (ROS 1 lost these in the thread; say it instead)
-                self.get_logger().error("command %r: %s" % (cmd, e))
-                self.say("> %s\nError: %s" % (cmd, e))
+            self._cmd_gen = self.stop_gen
+            self._run(c, cmd, low)
+
+    def _run(self, c, cmd, low):
+        try:
+            self._handle(c, cmd, low)
+        except Exception as e:  # noqa: BLE001  (ROS 1 lost these in the thread; say it instead)
+            self.get_logger().error("command %r: %s" % (cmd, e))
+            self.say("> %s\nError: %s" % (cmd, e))
 
     def _handle(self, c, cmd, low):
         k = c["kind"]
@@ -607,6 +634,10 @@ class YoloCmdBridge(Node):
                 self.say("> %s\nCannot reach %s %s (%.1f m): no free spot around it (%s)."
                          % (cmd, o["id"], o["name"], L, how))
                 return
+            self.end_follow()
+            if self.stopped():
+                self.say("> %s\nCancelled: 'stop' arrived while planning." % cmd)
+                return
             self.goal_pub.publish(g)
             self.say("> %s\nGoing to %s %s (%.1f m): goal %s, facing it." % (cmd, o["id"], o["name"], L, how))
             return
@@ -627,6 +658,10 @@ class YoloCmdBridge(Node):
                     self.say("> %s\nCannot reach %s #%d (%.1f m, %s): no free spot around it (%s)."
                              % (cmd, o["cls"], n, L, o["side"], how))
                     return
+                self.end_follow()
+                if self.stopped():
+                    self.say("> %s\nCancelled: 'stop' arrived while planning." % cmd)
+                    return
                 self.goal_pub.publish(g)
                 self.say("> %s\nGoing to %s #%d (%.1f m, %s): goal %s, facing it."
                          % (cmd, o["cls"], n, L, o["side"], how))
@@ -635,12 +670,17 @@ class YoloCmdBridge(Node):
                 if not ok:
                     self.say("> %s\nCannot follow: %s" % (cmd, m))
                     return
+                if self.stopped():
+                    self.set_dynamic(False)
+                    self.say("> %s\nCancelled: 'stop' arrived first." % cmd)
+                    return
+                self.follow["gen"] += 1
                 self.follow.update(on=True, cls=o["cls"], x=o["mx"], y=o["my"], seen=time.time(), searching=False,
                                    moving=False, locked=False, turning=False, turned_at=0.0, prev=None,
                                    cmd_at=time.time())
                 self.blackbox("FOLLOW START %s #%d at map (%.2f, %.2f), %.2f m %s; robot=(%.2f, %.2f)"
                               % (o["cls"], n, o["mx"], o["my"], o["dist"], o["side"], rx, ry))
-                threading.Thread(target=self.follow_loop, daemon=True).start()
+                threading.Thread(target=self.follow_loop, args=(self.follow["gen"],), daemon=True).start()
                 self.say("> %s\nFollowing %s #%d (%.1f m, %s): it walks when the person is > ~1.4 m away and "
                          "stops ~1.2 m from them, turns to face them, never backwards. 'stop' to end."
                          % (cmd, o["cls"], n, o["dist"], o["side"]))
