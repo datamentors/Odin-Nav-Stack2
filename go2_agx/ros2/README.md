@@ -2,7 +2,8 @@
 
 **Status, 30 Nov 2026.** Everything here is ported and passes its tests in Docker on **Humble** (Ubuntu 22.04,
 Python 3.10) and **Jazzy** (Ubuntu 24.04, Python 3.12), with stubs in place of the robot and Isaac.
-On the real Go2 only the leg bridge has run so far (§10). Nothing has run in Isaac Sim yet.
+On the real Go2 so far: the leg bridge, and the Odin1 ROS 2 driver with the perception nodes (§10). ONS2 navigation has
+not run on ROS 2 on the Go2 yet, so neither has the safety gate. Nothing has run in Isaac Sim yet.
 
 - Code: `ros2_ws/src/go2_agx_ros2` (Python nodes) and `ros2_ws/src/go2_leg_bridge` (C++ leg bridge).
 - The ROS 1 originals are unchanged and still run the real Go2.
@@ -21,6 +22,8 @@ On the real Go2 only the leg bridge has run so far (§10). Nothing has run in Is
 | `ros_ws/scripts/launch_gate.py` | `launch_gate` | anonymous | Same arguments, texts and exit codes (§8) |
 | `ros_ws/src/unitree_control` (Unitree SDK2) | `go2_leg_bridge_node` (real SDK), `go2_leg_bridge_fake` | `vel_to_sdk` | Package `go2_leg_bridge` (§7) |
 | Frame server `:8730` (`inspection_perception.capture.ros1_odin_node`) | not ours | | Odin-perception's own ROS 2 adapter (§6) |
+| Odin1 driver, container `odin-agx` (Manifold `odin_ros_driver`, ROS 1 build) | `host_sdk_sample`, `pcd2depth_ros2_node` | | The same driver's ROS 2 build: image, headless launch and start script in `go2_agx/ros2/driver/` (§2) |
+| Manifold `tf_relay_node.py` (yolo_ros): `odin1_base_link -> lidar_link -> camera_link` | two static TFs in `go2_agx/ros2/driver/odin1_headless.launch.py` | | Same values (§4.2) |
 
 - **Model services:** `yolo_gpu_service.py` (`:8750`) and `florence_service.py` (`:8740`) have no ROS and are used
   unchanged. The ROS nodes have no GPU code.
@@ -70,6 +73,28 @@ relay gives no 3D, both as in ROS 1.
 **Sim robot profile** for the ONS2 ROS 2 bringup: `robots/go2_agx_sim/robot.yaml`. It is upstream
 `robots/go2_sim/robot.yaml` @ `0a0b73a` with only the name changed. Its sensor mount is the simulator's calibration
 (sensor at [0.313, -0.025, 0.086] in the body frame), not the real Go2's.
+
+### Odin1 driver (on the Go2)
+
+```sh
+git submodule update --init ros2_ws/src/odin_ros_driver     # once: the driver source (commit f51051f)
+docker build -f go2_agx/ros2/driver/Dockerfile -t odin-ros2-driver:humble ros2_ws/src/odin_ros_driver
+go2_agx/ros2/driver/start_odin_ros2.sh                       # the ROS 1 driver (odin-agx) must be stopped first
+go2_agx/ros2/driver/stop_odin_ros2.sh
+```
+
+It starts the driver, the depth node and the two `camera_link` TFs, without rviz2, in the container `odin-ros2`. The start
+script handles what the first run found (§10):
+
+- **The config path is fixed.** The driver ignores its `config_file` parameter and always reads
+  `config/control_command.yaml` of its source folder, so the site config is mounted there (as the ROS 1 setup does).
+- **`--ipc host`.** Fast DDS hands the 8 MB depth image to other processes through shared memory. Without it, nodes in
+  other containers get no depth image at all. **Every container whose nodes use the depth image needs `--ipc host` too.**
+- **The first open often fails** ("Open device failed"): one retry after 10 s, as `start_odin_agx.sh` does.
+- **One driver at a time:** it refuses while the ROS 1 driver holds the Odin1.
+
+Settings: `ODIN_CONFIG` (default `~/odin_test/control_command_agx.yaml`), `ODIN_MAPS` (default
+`~/odin_test/maps/relocalization`), `ROS_DOMAIN_ID` (default 42, the domain Pulse uses), `ODIN_IMAGE`.
 
 ### Leg bridge, safety gate, launch gate
 
@@ -168,10 +193,13 @@ Detections are in the Odin1 **optical** frame: x right, y down, z forward. ROS 1
 `/yolo_detections_3d` empty and every consumer assumed `camera_link`. ROS 2 writes it: `"frame_id": "camera_link"`
 (parameter `camera_frame`).
 
-On the real Go2, `camera_link` comes from the Odin1 driver's TF chain `odin1_base_link -> lidar_link -> camera_link`.
+On the real Go2, `camera_link` does **not** come from the Odin1 driver, which publishes only `odom`, `map`, `imu`,
+`lidar` and `camera_0`. In ROS 1, Manifold's `tf_relay_node.py` (yolo_ros) publishes `odin1_base_link -> lidar_link ->
+camera_link`. In ROS 2, the driver launch (`go2_agx/ros2/driver/odin1_headless.launch.py`) publishes the same two static
+TFs. Without them YOLO and Florence objects get no map position, so `go N` and `go F1` cannot work.
 `lidar_link -> camera_link` is translation (0.04354, -0.01748, -0.02099), rotation (x -0.5063, y 0.4978, z -0.4978,
-w 0.5063) (recon `tf.jsonl`). **The sim must publish the same two frames** (`odin_sim_extras`), or set `camera_frame`
-to an optical frame that exists.
+w 0.5063) (recon `tf.jsonl`; measured on the Odin1 O1-N090100030, as in ROS 1). **The sim must publish the same two frames**
+(`odin_sim_extras`), or set `camera_frame` to an optical frame that exists.
 
 **Do not use ONS2's static `odin1_camera_link`.** The ROS 1 and ROS 2 bringups both publish it, as does upstream
 `0a0b73a`. Its rotation (0.497, -0.499, 0.499, 0.504) is the **inverse** of the optical one: a point 2 m ahead on the
@@ -447,10 +475,10 @@ Decision (owner, 28 Nov 2026): move everything to ROS 2, our own code included, 
 | Part today (ROS 1, where) | ROS 2 | Status |
 |---|---|---|
 | ROS master `start_odin_remote.sh`, roscore :11311 (`go2_agx/go2/`) | None: DDS discovery. One `ROS_DOMAIN_ID` and `fastdds_udp.xml`, shared with Pulse | To do |
-| Odin1 driver: `odin-agx`, `Dockerfile.driver` on Noetic (`go2_agx/agx/docker/`) | `ros2_ws/src/odin_ros_driver` (Manifold, Humble) in a Humble image on L4T | To do: build on the Orin, check that the topics match the recon fixtures |
+| Odin1 driver: `odin-agx`, `Dockerfile.driver` on Noetic (`go2_agx/agx/docker/`) | `ros2_ws/src/odin_ros_driver` (Manifold, Humble): image, headless launch and start script in `go2_agx/ros2/driver/` | **Runs on the Go2** (30 Nov, §10): same topics, rates and depth image as ROS 1 |
 | `cam` stream :8080, `depth` (`odin_depth.launch`) (`go2_agx/agx/`) | ROS 2 node and launch, same topic names (`/odin1/depth_img_competetion` keeps its typo) | To do |
 | Frame server :8730: Odin-perception `ros1_odin_node` plus our patch | Odin-perception's ROS 2 adapter (§6) | Works in Docker on both distros (28 Nov). Our annotation patch is not applied yet |
-| YOLO node, `yolo_cmd_bridge`, Florence relay, `cloud_publisher` (`/cloud_gateway/*`) | `go2_agx_ros2` (§1) | Ported and Docker-tested (§3). Not on the robot or in Isaac yet. `cloud_status` output not yet checked against the JSON schemas in `go2_agx/cloud/schemas` |
+| YOLO node, `yolo_cmd_bridge`, Florence relay, `cloud_publisher` (`/cloud_gateway/*`) | `go2_agx_ros2` (§1) | Ported and Docker-tested (§3). **On the real Odin1** (30 Nov, §10): `list`, YOLO 3D, Florence, cloud messages. Not in Isaac yet. `cloud_status` output not yet checked against the JSON schemas in `go2_agx/cloud/schemas` |
 | `yolosvc` :8750, `florence` :8740: `odin-gpu`, `go2_agx/agx/docker/Dockerfile.gpu` | **Unchanged**: plain HTTP, no ROS | Nothing to do |
 | ONS2: `map_planner`, NeuPAN, `mission_manager`, `sliding_map`, `pc_to_scan`, `atomic_move` (`ros_ws/src`) | `ros2_ws/src` (upstream ROS 2) | **Builds on Humble aarch64** (28 Nov: all 12 packages of `ros2_ws`, Odin1 driver `f51051f` included, in `ros:humble-ros-base` arm64; two fixes in `2048fba`). Not yet run on the Orin. Build with `MAKEFLAGS=-j1` or `-j2`: the compiler runs out of memory at 8 GB with more |
 | Legs: `unitree_control` / `vel_to_sdk` | `go2_leg_bridge` (§7) | Ported and Docker-tested. **First run on the real Go2 on 30 Nov** (§10). Open: walking above 0.1 m/s, `kill -9` while walking |
@@ -499,9 +527,25 @@ Go2 until step 5 has passed.
 - Answered: the leg bridge is a small rclcpp node on SDK2 (`go2_leg_bridge`) rather than `unitree_ros2` (§7.1).
   What is still open for it is in §10.
 
-## 10. On the robot: leg bridge and safety gate
+## 10. On the robot
 
-### First run, 30 Nov 2026
+### Odin1 driver and perception on the real sensor, 30 Nov 2026
+
+Legs off, robot lying down, ROS 1 stack stopped. The driver from `go2_agx/ros2/driver/`, our nodes from the test image
+(`--ipc host`, DDS domain 42), and the YOLO / Florence-2 services in `odin-gpu` as in ROS 1. Two stand-in static TFs for what
+the ONS2 bringup publishes (`imu -> odin1_base_link -> base_link`), since ONS2 did not run.
+
+- **Driver:** relocalized on the restaurant map. `/odin1/odometry`, the images and the clouds at 10 Hz, the IMU at 400 Hz,
+  the depth image 1600x1296 at about 9 Hz. Stamps 0-30 ms behind the Jetson clock (`use_host_ros_time: 1`). All
+  publishers are reliable; our best-effort subscribers match them.
+- **Perception:** YOLO saw a chair (0.92) at 2.40 m, 3D detections at 10 Hz; `list` in the ROS 1 format. Florence `chair`:
+  2.42 m (depth 0.1 s from the photo), `F1` in `list`, `/florence/objects_3d` and the cloud event. `cloud_status`: pose at
+  2 Hz with `relocalized: true`, YOLO with a map position, status with the real identity. Frame server `:8730`: 1600x1296.
+- **Found, and handled by `start_odin_ros2.sh` / the driver launch (§2):** the ignored `config_file`, the missing
+  `camera_link`, `--ipc host` for the depth image, and the retry after "Open device failed".
+- **Not tested:** ONS2 navigation on ROS 2 (so `go`, `follow` and the safety gate), the camera stream `:8080`.
+
+### Leg bridge: first run, 30 Nov 2026
 
 Go2 Orin NX, Humble, SDK2 `b7fec60`, real SDK image. Legs only, with the ROS 1 stack stopped. Steps 1 and 2 passed,
 step 3 only in part, steps 4 and 5 were not done.
