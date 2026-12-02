@@ -1,9 +1,20 @@
 #!/usr/bin/env python3
 # OUR helper (not ONS2 upstream): Foxglove control of THEIR yolo_ros + "go to" / "follow" an object.
 #   /yolo/command (std_msgs/String):
+#     find chair, fire extinguisher | find +backpack | find -chair
+#                 -> open-vocabulary GPU detector (DETECTOR=yoloe): what to look for (/perception/query); the
+#                    objects then appear in "list" with "go N" / "follow N" as for any detector
+#     track N | track person | untrack
+#                 -> the GPU detector's tracker follows object #N of the last "list" (its box), the most confident
+#                    track of a class, or nothing (/perception/target/select)
+#     where the red suitcase | go to the red suitcase
+#                 -> the semantic map's objects matching a text, by class and by OpenCLIP appearance
+#                    (/semantic_map/query); "go to" walks to the best one as "go N" does (also out of view)
 #     list | classes | chair | move to the front of the chair ...  -> typed into THEIR object_query_node (tmux "yolo")
 #     go N        -> walk to object #N of the last "list" (stops STANDOFF_GO m in front of it, facing it)
-#     follow N    -> follow object #N (e.g. a person) with THEIR mission_manager dynamic mode
+#     follow N    -> follow object #N (e.g. a person) with THEIR mission_manager dynamic mode. With the GPU detector
+#                    and a tracker (/perception/objects) it also makes #N the tracker's target and walks after that
+#                    target (same identity), falling back to the nearest object of the class while it has none
 #                    (/waypoint_manager/set_dynamic_mode + /waypoint_manager/dynamic_goal + follow_search when lost)
 #     stop        -> stop EVERYTHING that moves the robot (follow, follow mode, mission, NeuPAN, turns); keeps lists
 #     reset | clear -> stop + wipe what could be reused later: the LATCHED last route (/initial_path, a restarted
@@ -33,6 +44,7 @@ from std_srvs.srv import SetBool, Trigger
 from geometry_msgs.msg import PoseStamped, Twist
 from vision_msgs.msg import Detection3DArray
 from visualization_msgs.msg import Marker, MarkerArray
+from perception_core import perception as P   # OUR follow/track helpers, go2_agx/agx (PYTHONPATH: ons2_go2_agx.sh)
 
 SESSION_WIN = "ons2_go2:yolo"
 CAMERA_FRAME = "camera_link"          # their tf_relay_node: odin1_base_link -> lidar_link -> camera_link
@@ -62,9 +74,10 @@ ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 NOISE = ("Ultralytics Settings", "yolo settings", "docs.ultralytics.com")
 
 names, last3d = {}, {"msg": None, "t": 0.0}   # t = arrival time (local clock)
+perception = {"last": None, "t": 0.0}  # last /perception/objects (GPU detector service) and its arrival time
 numbered = []                          # last "list": [{n, cls, conf, mx, my, dist, side}]
 follow = {"on": False, "cls": None, "x": 0.0, "y": 0.0, "seen": 0.0, "searching": False, "moving": False,
-          "locked": False, "turning": False, "turned_at": 0.0, "prev": None, "cmd_at": 0.0}
+          "locked": False, "turning": False, "turned_at": 0.0, "prev": None, "cmd_at": 0.0, "tracker": False}
 DWELL_SEC = 3.0                        # default wait at each stop of a multi-stop "go"
 FLO_TTL = 600.0                        # Florence objects are remembered 10 min (or until "forget"/a new search)
 flo = {"objs": [], "phrase": "", "t": 0.0}   # [{id "F1", name, label, mx, my, dist0}]
@@ -288,6 +301,55 @@ def main():
     mk_pub = rospy.Publisher("/object_markers", MarkerArray, queue_size=1)
     flo_cmd_pub = rospy.Publisher("/florence/command", String, queue_size=1)
     goal_mk_pub = rospy.Publisher("/navigation_goal_marker", Marker, queue_size=1)
+    query_pub = rospy.Publisher("/perception/query", String, queue_size=1)
+    rospy.Subscriber("/perception/objects", String, lambda m: perception.update(last=json.loads(m.data), t=time.time()),
+                     queue_size=1)
+    select_pub = rospy.Publisher("/perception/target/select", String, queue_size=1)
+    map_query_pub = rospy.Publisher("/semantic_map/query", String, queue_size=1)
+    map_answers = []
+    rospy.Subscriber("/semantic_map/query/result", String, lambda m: map_answers.append(json.loads(m.data)), queue_size=5)
+
+    def map_query(text, timeout=5.0):
+        """The semantic map's answer to a text query ({"text", "by", "matches"}), or None (semantic map not running)."""
+        del map_answers[:]
+        map_query_pub.publish(String(data=text))
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            hit = next((a for a in map_answers if a["text"] == text), None)
+            if hit is not None:
+                return hit
+            time.sleep(0.05)
+        return None
+
+    def perception_doc(max_age):
+        """The last /perception/objects message if it arrived less than max_age s ago, else None."""
+        return perception["last"] if perception["last"] is not None and time.time() - perception["t"] <= max_age else None
+
+    def tracked_target():
+        """The tracker's target in a fresh /perception/objects frame, in the map frame ({"mx", "my"}), else None."""
+        doc = perception_doc(FOLLOW_FRESH_SEC)
+        o = P.tracked(doc)
+        if o is None:
+            return None
+        mx, my = to_map(tfb, doc.get("frame_id") or CAMERA_FRAME, *o["xyz"], stamp=doc.get("stamp"))
+        return {"mx": mx, "my": my}
+
+    def map_distance(doc, o):
+        """xyz (camera point of the /perception/objects message doc) -> its distance in the map from object o of
+        'list' (inf without TF)."""
+        def d(xyz):
+            try:
+                mx, my = to_map(tfb, doc.get("frame_id") or CAMERA_FRAME, *xyz, stamp=doc.get("stamp"))
+            except Exception:
+                return float("inf")
+            return math.hypot(mx - o["mx"], my - o["my"])
+        return d
+
+    def untrack():
+        """Clear the tracker's target that 'follow N' set."""
+        if follow["tracker"]:
+            follow["tracker"] = False
+            select_pub.publish(String(data=json.dumps({"clear": True})))
 
     def on_florence(m):
         try:
@@ -358,6 +420,7 @@ def main():
         follow["on"] is False but THEIR mission_manager may still be in follow/DYNAMIC mode)."""
         was = follow["on"]
         follow.update(on=False, moving=False)
+        untrack()
         stop_pub.publish(Empty())                  # NeuPAN clears its path + velocity; atomic_move aborts a turn
         ok, m = set_dynamic(False)                 # leave follow (dynamic) mode
         try:
@@ -454,9 +517,12 @@ def main():
                         stop_all("Remote control detected (the robot moved by itself / backwards / sideways): FOLLOW "
                                  "STOPPED so it does not fight you. Send 'follow N' again when you are ready.")
                         break
-                cands = [o for o in objects(tfb, follow["cls"].lower(), max_age=FOLLOW_FRESH_SEC)
-                         if not o["nodepth"] and o.get("mx") is not None]
-                best = min(cands, key=lambda o: math.hypot(o["mx"] - follow["x"], o["my"] - follow["y"]), default=None)
+                # the tracker's target when it has one (it keeps the identity), else the nearest object of the class
+                best = tracked_target() if follow["tracker"] else None
+                if best is None:
+                    cands = [o for o in objects(tfb, follow["cls"].lower(), max_age=FOLLOW_FRESH_SEC)
+                             if not o["nodepth"] and o.get("mx") is not None]
+                    best = min(cands, key=lambda o: math.hypot(o["mx"] - follow["x"], o["my"] - follow["y"]), default=None)
                 jump = math.hypot(best["mx"] - follow["x"], best["my"] - follow["y"]) if best else 99.0
                 if best and jump < (FOLLOW_JUMP_M if follow["locked"] else ASSOC_M):
                     a = FOLLOW_EMA if follow["locked"] else 1.0
@@ -578,9 +644,66 @@ def main():
             if low in ("reset", "clear", "reset all", "cancel all", "clear all"):
                 reset_all(cmd)
                 return
+            arg = cmd.split(None, 1)[1] if len(parts) > 1 else ""
+            if parts[0] == "find" and arg:   # open-vocabulary detector: answer on /yolo/console
+                query_pub.publish(String(data=arg))
+                say("> %s\nAsked the detector to look for: %s (works with DETECTOR=yoloe)" % (cmd, arg))
+                return
+            if parts[0] == "untrack":
+                select_pub.publish(String(data=json.dumps({"clear": True})))
+                say("> %s\nTracking target cleared." % cmd)
+                return
+            if parts[0] == "track":
+                if not arg:
+                    say("> %s\nUse: track N (a number of the last 'list') | track <class> | untrack" % cmd)
+                elif not arg.isdigit():
+                    select_pub.publish(String(data=json.dumps({"name": arg})))
+                    say("> %s\nAsked the tracker to follow the most confident %s." % (cmd, arg))
+                else:
+                    # "list" numbers come from /yolo_detections_3d (no 2D box): find the same object in the GPU
+                    # detector's /perception/objects by class and camera-frame position, and send its box + stamp
+                    o = next((x for x in numbered if x["n"] == int(arg)), None)
+                    if o is None:
+                        say("> %s\nNo #%s in the last 'list'." % (cmd, arg))
+                        return
+                    req = P.select_request(perception["last"], o["cls"], map_distance(perception["last"], o))
+                    if req is None:
+                        say("> %s\n#%s is not in the GPU detector's output (needs start_yolo_gpu_agx.sh with a tracker)." % (cmd, arg))
+                    else:
+                        select_pub.publish(String(data=json.dumps(req)))
+                        say("> %s\nAsked the tracker to follow #%s %s (answer on this console)." % (cmd, arg, o["cls"]))
+                return
             if low in ("forget", "forget florence", "clear florence"):
                 n = len(flo["objs"]); flo["objs"] = []
                 say("> %s\nForgot %d Florence-2 object(s)." % (cmd, n))
+                return
+            mq = re.match(r"^(where|go to)\s+(.+)$", low)
+            if mq:   # the semantic map, by class and appearance
+                text = mq.group(2).strip()
+                ans = map_query(text)
+                if ans is None:
+                    say("> %s\nNo answer from the semantic map (ons2_start.sh --with-semantic-map)." % cmd); return
+                rx, ry = robot_xy(tfb)
+                rows = ["  #%-3d %-14s score %.2f  %5.1f m away  (map %.1f, %.1f)"
+                        % (m["id"], m["label"], m["score"], math.hypot(m["position"][0] - rx, m["position"][1] - ry),
+                           m["position"][0], m["position"][1]) for m in ans["matches"]]
+                if not rows:
+                    say("> %s\nThe semantic map has nothing matching '%s' (by %s)." % (cmd, text, ans["by"])); return
+                if mq.group(1) == "where":
+                    say("> %s\nSemantic map, matching '%s' (by %s), best first:\n%s" % (cmd, text, ans["by"], "\n".join(rows)))
+                    return
+                o = ans["matches"][0]
+                ox, oy = o["position"][0], o["position"][1]
+                L = math.hypot(ox - rx, oy - ry)
+                if L < STANDOFF_GO + 0.6:
+                    say("> %s\n#%d %s is only %.1f m away: already in front of it." % (cmd, o["id"], o["label"], L)); return
+                g, how = reachable_goal(ox, oy, rx, ry, STANDOFF_GO)
+                if g is None:
+                    say("> %s\nCannot reach #%d %s (%.1f m): no free spot around it (%s)." % (cmd, o["id"], o["label"], L, how))
+                    return
+                goal_pub.publish(g)
+                say("> %s\nGoing to #%d %s (%.1f m, score %.2f by %s): goal %s, facing it.\n%s"
+                    % (cmd, o["id"], o["label"], L, o["score"], ans["by"], how, "\n".join(rows)))
                 return
             mm = re.match(r"^go\s+(.+?)(?:\s+wait\s+(\d+(?:\.\d+)?))?$", low)
             if mm:
@@ -632,11 +755,15 @@ def main():
                     ok, m = set_dynamic(True)
                     if not ok:
                         say("> %s\nCannot follow: %s" % (cmd, m)); return
+                    req = P.select_request(perception_doc(2.0), o["cls"], map_distance(perception_doc(2.0), o))
+                    if req is not None:   # GPU detector with a tracker: it keeps the identity of #N
+                        select_pub.publish(String(data=json.dumps(req)))
                     follow.update(on=True, cls=o["cls"], x=o["mx"], y=o["my"], seen=time.time(), searching=False,
                                   moving=False, locked=False, turning=False, turned_at=0.0, prev=None,
-                                  cmd_at=time.time())
-                    blackbox("FOLLOW START %s #%d at map (%.2f, %.2f), %.2f m %s; robot=(%.2f, %.2f)"
-                             % (o["cls"], n, o["mx"], o["my"], o["dist"], o["side"], rx, ry))
+                                  cmd_at=time.time(), tracker=req is not None)
+                    blackbox("FOLLOW START %s #%d at map (%.2f, %.2f), %.2f m %s; robot=(%.2f, %.2f)%s"
+                             % (o["cls"], n, o["mx"], o["my"], o["dist"], o["side"], rx, ry,
+                                " tracker" if req is not None else ""))
                     threading.Thread(target=follow_loop, daemon=True).start()
                     say("> %s\nFollowing %s #%d (%.1f m, %s): it walks when the person is > ~1.4 m away and "
                         "stops ~1.2 m from them, turns to face them, never backwards. 'stop' to end."

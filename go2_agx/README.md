@@ -2,7 +2,7 @@
 
 This branch adapts **Odin Navigation Stack 2 (ONS2)** to a Unitree Go2 where the Odin1 sensor and the
 perception models run on an external **NVIDIA Jetson AGX Orin**, while navigation runs on the Go2's own computer.
-It adds a GPU object detector (YOLOv5l with TensorRT), open-vocabulary search with Florence-2, "go to" / "follow" commands from Foxglove,
+It adds a GPU object detector (YOLOv5l, RF-DETR or open-vocabulary YOLOE, optional tracker, §5.1), open-vocabulary search with Florence-2, "go to" / "follow" commands from Foxglove,
 extra safety limits for walking among people, and automatic recovery of the sensor pipeline.
 
 Everything upstream keeps working: the changes are a new robot profile, new scripts and launch files, and one
@@ -20,7 +20,7 @@ flowchart LR
       D["pcd2depth<br/>(depth image)"]
       Y["YOLO node + Florence-2<br/>frame server and relay"]
     end
-    G["GPU model services<br/>YOLOv5l (TensorRT FP16), Florence-2<br/>(optional container odin-gpu, otherwise on the host)"]
+    G["GPU model services<br/>detector (YOLOv5l / RF-DETR / YOLOE + tracker), Florence-2<br/>(container odin-gpu; Florence-2 also on the host)"]
     W["watchdog + autostart"]
     Y <-- "HTTP, 127.0.0.1" --> G
   end
@@ -30,10 +30,14 @@ flowchart LR
       N["ONS2<br/>map planner · NeuPAN · mission manager"]
       B["command bridge<br/>(go to / follow / stop / reset)"]
       C["chassis bridge<br/>(optional)"]
+      CP["cloud_publisher<br/>(optional, JSON for the cloud)"]
     end
     RB["ROS 1 to ROS 2 bridge<br/>(optional, own container)"]
     M -.- RB
+    CP -.- RB
   end
+  AW["Pulse runtime (ardia-robotics)<br/>AWS IoT · KVS"]
+  RB -. "ROS 2" .-> AW
   FG["Foxglove<br/>(laptop)"]
   O1 & D & Y -- "Ethernet, ROS 1" --> M
   M --- N & B
@@ -43,8 +47,8 @@ flowchart LR
 
 | Machine | Runs |
 |---|---|
-| **Jetson AGX Orin** | One container `odin-agx` with the Odin1 driver (the color camera needs USB 3), depth image, YOLO detector node, Florence-2 frame server and relay (separate processes inside it). The YOLOv5l (TensorRT) and Florence-2 GPU services run on the host, or in the optional container `odin-gpu` (see §GPU container). On the host: watchdog and autostart services |
-| **Go2 computer** | One container `ons2-go2` with the ROS 1 master, ONS2, command bridge, optional chassis bridge and Foxglove bridge (separate processes inside it; host ROS 2 untouched). Optional, only for the remote web monitor: a second container `odin-bridge` (ROS 1 ↔ ROS 2) |
+| **Jetson AGX Orin** | One container `odin-agx` with the Odin1 driver (the color camera needs USB 3), depth image, YOLO detector node, Florence-2 frame server and relay (separate processes inside it). The GPU services run in the container `odin-gpu` (see §GPU container): the detector (YOLOv5l, RF-DETR or YOLOE + tracker) always, Florence-2 there or on the host. On the host: watchdog and autostart services |
+| **Go2 computer** | One container `ons2-go2` with the ROS 1 master, ONS2, command bridge, optional chassis bridge and Foxglove bridge (separate processes inside it; host ROS 2 untouched). Optional: `cloud_publisher` (`--with-cloud`, JSON for the cloud link, see `cloud/README.md`) and a second container `odin-bridge` (ROS 1 ↔ ROS 2) that carries it and the camera to the cloud side, or feeds the remote web monitor |
 | **Laptop** | Foxglove layout with command panels and STOP / RESET buttons |
 
 ---
@@ -89,8 +93,11 @@ A copy of `robots/go2/` with:
 |---|---|
 | `list` | Numbered list of detected objects with distance and direction from the robot |
 | `go 2` | Walk to object #2 and stop in front of it, facing it |
-| `follow 1` | Follow object #1 (e.g. a person) using the mission manager's dynamic mode |
+| `follow 1` | Follow object #1 (e.g. a person) using the mission manager's dynamic mode. With the GPU detector's tracker it follows that same object (its track), even with others of the class nearby; without a track, the nearest one of the class |
 | `go F1` | Walk to object F1 found by Florence-2 |
+| `find chair, fire extinguisher` · `find +backpack` · `find -chair` | What the open-vocabulary detector looks for (`DETECTOR=yoloe`, §5.1) |
+| `track 2` · `track person` · `untrack` | The GPU detector's tracker follows object #2 of `list`, the most confident person, or nothing (§5.1) |
+| `where the white suitcase` · `go to the white suitcase` | The semantic map's objects matching a text, by class and appearance; `go to` walks to the best one, also out of view (`semantic_map/README.md`) |
 | `go F1 3 F2 wait 5` | One mission with several stops in that order, waiting at each |
 | `stop` | Stop everything that moves the robot (follow, mission, NeuPAN, turns); keeps the lists |
 | `reset` / `clear` | Stop, and also clear what could be reused later: the latched last route, object numbers, Florence objects and markers |
@@ -106,6 +113,7 @@ A copy of `robots/go2/` with:
 | `all` | Run the full checklist (`FLORENCE_CHECKLIST`) |
 | `send on` · `send off` · `send 2 3` · `send all` | Pass Florence results to the command bridge as F1, F2 … (automatic by default) |
 | `clean` | Remove all F objects and their markers |
+| `track 2` · `untrack` | Make object #2 of the last search the target of the GPU detector's tracker (§5.1), or clear it |
 
 Florence objects get their distance from the lidar depth image at the moment of the photo and are placed on the
 map, so they can be used by `go F#`.
@@ -133,33 +141,55 @@ map, so they can be used by `go F#`.
 | Path | Contents |
 |---|---|
 | `go2/` | `start_odin_remote.sh` / `stop_odin_remote.sh` (create / remove the container `ons2-go2` with the ROS 1 master), `ons2_start.sh` / `ons2_stop.sh` (start / stop ONS2 inside it), `Dockerfile` (image `ons2:go2`), `start_bridge.sh` / `stop_bridge.sh` (optional ROS 1 ↔ ROS 2 bridge, container `odin-bridge`), `fastdds_udp.xml` (for the bridge), `remote_monitor_start.sh` (upstream web monitor on the Go2 host) |
-| `agx/` | `agx_lib.sh` (helpers for the single container `odin-agx`, one process per component, and for the optional container `odin-gpu`), `start_odin_agx.sh` / `stop_odin_agx.sh` (creates the container, starts / stops the Odin1 driver), `start_depth_agx.sh`, `start_yolo_gpu_agx.sh` / `stop_yolo_gpu_agx.sh`, `start_perception_agx.sh` (Florence-2), `florence_service.py`, `florence_cmd_relay.py`, `cam_stream.py` (MJPEG camera view), `fix_odin_usb.sh`, `control_command_agx.yaml`, `odin_depth.launch`, `checklist.example.yaml` (for the Florence command `all`) |
-| `agx/yolo_gpu/` | `yolo_gpu_service.py` (YOLOv5l on the GPU, HTTP on 127.0.0.1), `yolo_detector_gpu.py` (ROS node, same topics as upstream `yolo_detector`), `yolo5_stubs.py` |
-| `agx/yolo_trt/` | `export_onnx.py` (YOLOv5l → ONNX), `yolo_trt_service.py` (same HTTP API as `yolo_gpu_service.py`, TensorRT engine), `compare.py` (PyTorch vs TensorRT on the same images) |
+| `agx/` | `agx_lib.sh` (helpers for the single container `odin-agx`, one process per component, and for the container `odin-gpu`), `start_odin_agx.sh` / `stop_odin_agx.sh` (creates the container, starts / stops the Odin1 driver), `start_depth_agx.sh`, `start_yolo_gpu_agx.sh` / `stop_yolo_gpu_agx.sh`, `start_perception_agx.sh` (Florence-2), `florence_service.py`, `florence_cmd_relay.py`, `cam_stream.py` (MJPEG camera view), `fix_odin_usb.sh`, `control_command_agx.yaml`, `odin_depth.launch`, `checklist.example.yaml` (for the Florence command `all`) |
+| `agx/detector/` | The GPU detector, see §5.1: `detector_service.py` (HTTP service on 127.0.0.1:8750: detector + tracker), `detectors.py` (YOLOv5, RF-DETR, YOLOE), `trackers.py` (IoU, BoT-SORT, SAM 2), `embedder.py` (OpenCLIP), `captioners.py` (none, Florence-2), `detector_node.py` (ROS node, upstream `yolo_detector` topics + tracks), `tests/` |
+| `agx/perception_core/` | The ROS-free logic of the detector node, the Florence relay, the semantic map and follow-with-tracker: `geometry.py` (box → 3D from the lidar depth, camera → map), `perception.py`, `object_store.py`, `debug_bev_image.py` (top view of the saved semantic map); tests in `tests/` (not deployed; `PYTHONPATH=go2_agx/agx:go2_agx/agx/detector python3 -m pytest go2_agx/agx`) |
+| `agx/yolo_gpu/` | `yolo5_stubs.py` (lets `yolo_trt/export_onnx.py` load the YOLOv5 code without its training extras) |
+| `agx/yolo_trt/` | `get_weights.sh` (YOLOv5 weights), `export_onnx.py` (YOLOv5l → ONNX), `build_engine.sh` (TensorRT FP16 engine) |
+| `detector.env.example` | Detector / tracker selection, copied to `~/.config/go2_agx/detector.env` |
 | `agx/system/` | `odin_watchdog.sh`, `odin_autostart.sh`, `odin_usb_tuning.sh`, their systemd units and the udev rule |
-| `agx/docker/` | `Dockerfile.driver` (image `odin-drv:0144`, build base), `Dockerfile.yolo` (image `odin-yolo:0144`, the image the container `odin-agx` runs), `Dockerfile.gpu` (image `odin-gpu:go2`, the optional container for the GPU model services) |
+| `agx/docker/` | `Dockerfile.driver` (image `odin-drv:0144`, build base), `Dockerfile.yolo` (image `odin-yolo:0144`, the image the container `odin-agx` runs), `Dockerfile.gpu` (image `odin-gpu:go2`, the container for the GPU model services) |
 | `cloud/` | Our side of the link to AWS: `cloud_publisher.py` (JSON of pose, map, mission, YOLO, Florence-2), schemas, examples, tests, `verify_topics.py`; started with `ons2_start.sh --with-cloud`. See `cloud/README.md` |
+| `ros2/` | The ROS 2 port (`ros2_ws/src/go2_agx_ros2`, `go2_leg_bridge`, the Odin1 ROS 2 driver image), not yet the real Go2's stack. See [`ros2/README.md`](ros2/README.md) |
 | `build_images.sh`, `push_images.sh`, `pull_images.sh` | build the 5 images from the repo; publish the three that run the stack to AWS ECR (dry run by default) / pull them on another Go2 |
 | `install.sh`, `test_stack.sh`, `walk_monitor.py` | host set-up; start and check everything (`CLOUD=1` adds the cloud link); the walking test of one goal (moves the robot with the chassis bridge on) |
+| `semantic_map/` | Semantic map (`semantic_map_node.py`, Go2): the objects the detectors see, kept in the map frame with label, size, appearance and image; text queries (`where`, `go to`); saved to disk; start with `ons2_start.sh ... --with-semantic-map`. See its `README.md` |
 | `foxglove/` | Layout with 3D view, camera / YOLO / Florence images, command panels and STOP / RESET buttons |
 | `patches/` | `odin-perception-annotation-boxes.patch` (separate `Odin-perception` repository: boxes were never drawn on the annotated image) and `odin_ros_driver-optional-no-raw-rgb.patch` (optional switch to publish only the compressed image) |
 
 **One container (AGX):** all ROS 1 parts run in `odin-agx` as processes named `driver`, `cam`, `depth`, `yolo`,
 `capture` and `relay`. Each has a pid file and a "wanted" mark in `/run/odin/` and a log in `~/odin_test/logs/agx/`.
-Restarting the driver keeps the container and the other processes. The GPU model services (YOLOv5l TensorRT/PyTorch,
+Restarting the driver keeps the container and the other processes. The GPU model services (detector,
 Florence-2) are not in this container: it is ROS Noetic (Python 3.8) and the JetPack 6 GPU wheels are Python 3.10. They run
-in the optional container `odin-gpu` when its image exists, otherwise on the host (see §GPU container).
+in the container `odin-gpu` (Florence-2 also on the host when the image does not exist; see §GPU container).
 
 **Watchdog (AGX):** restarts the Odin1 driver if odometry stops (cancelling any mission first and resetting the USB
 hub if needed), and relaunches the depth, YOLO and Florence processes if they crash or lose the ROS master.
 **Autostart (AGX):** at boot, waits for the Odin1, the Ethernet link and the ROS master, then starts everything in
 order with retries.
 
-**YOLO on TensorRT (AGX):** `start_yolo_gpu_agx.sh` serves YOLOv5l from a TensorRT FP16 engine when it exists, and
-falls back to the PyTorch service by itself if the engine is missing or does not load. Measured on the AGX in the
-30 W power mode, with Florence-2 sharing the GPU: about 45–50 ms per image instead of 300–430 ms, so the detector
-keeps up with the camera (~10 Hz, ~0.15 s latency, before ~4 Hz and ~0.3 s), with the same detections
-(47 of 47 on the test images, confidence within ±0.01).
+**YOLO on TensorRT (AGX):** the default detector is YOLOv5l from a TensorRT FP16 engine. Measured on the AGX in the 30 W power mode, with
+Florence-2 sharing the GPU: about 45–50 ms per image instead of 300–430 ms, so the detector keeps up with the camera
+(~10 Hz, ~0.15 s latency, before ~4 Hz and ~0.3 s), with the same detections (47 of 47 on the test images, confidence
+within ±0.01).
+
+### 5.1 GPU detector: selectable detector + tracker
+
+**Guide (the single reference for models, launch, topics and speed): [`agx/detector/README.md`](agx/detector/README.md).**
+
+`start_yolo_gpu_agx.sh` starts the detector service (process `yolosvc` in `odin-gpu`, `127.0.0.1:8750`) and its ROS node
+(process `yolo` in `odin-agx`, node `/yolo_detector`). `DETECTOR`, `TRACKER` and `CAPTIONER` in
+`~/.config/go2_agx/detector.env` choose the models. It publishes `/perception/*` (tracks, 3D, masks, appearance) and the upstream `/yolo_*` topics, so
+`object_query_node`, `yolo_cmd_bridge.py`, `cloud_publisher` and the Foxglove layout keep working. The logic without ROS
+is in `agx/perception_core/`, shared with the semantic map (`semantic_map/README.md`). Our code is ROS 1 only for now;
+dev's ROS 2 `yolo_detector` (`ros2/README.md`) still works with this service through its older `/names` + `/infer`
+(detections only).
+
+```bash
+cp go2_agx/detector.env.example ~/.config/go2_agx/detector.env      # once; then pick DETECTOR / TRACKER in it
+~/odin_test/start_yolo_gpu_agx.sh                                    # or: --detector yoloe --tracker sam2
+GO2_SSH=local ./go2_agx/test_stack.sh all                            # full check on the Go2
+```
 
 ---
 
@@ -171,7 +201,7 @@ The scripts expect these locations (they can be changed inside the scripts).
 ```bash
 ./go2_agx/install.sh --check      # host check: JetPack 6, docker + nvidia runtime, disk, internet, Odin1, images, map
 ./go2_agx/build_images.sh         # the images (about 40 GB, long)
-./go2_agx/install.sh --ons2 --engine   # submodules, scripts, network.env, YOLO folders + weights, ~/ons2 build, TensorRT engine
+./go2_agx/install.sh --ons2 --engine   # submodules, scripts, network.env, detector.env, YOLO folders + weights, ~/ons2 build, TensorRT engine
 ```
 `install.sh` copies the scripts to `~/odin_test`, `~/ons2_docker` and `~/odin_nav_stack/drv0144`, creates `network.env` and
 `control_command_agx.yaml` if missing (never overwrites them), downloads the official YOLOv5l weights (`agx/yolo_trt/get_weights.sh`, checked by
@@ -202,16 +232,15 @@ yourself, and the optional watchdog needs sudo. On 27 Nov 2026 all of it was run
 6. Optional services: `agx/system/*.sh` in `/usr/local/bin/`, `*.service` in `/etc/systemd/system/`, the udev rule
    in `/etc/udev/rules.d/`, then `systemctl enable odin-usb-tuning odin-watchdog odin-autostart`.
 7. Optional Florence-2 checklist: `agx/checklist.example.yaml` as `~/perception_test/checklist.yaml`.
-8. TensorRT engine (optional but recommended; about 15 minutes of GPU, with the robot idle), in `~/odin_test/yolo_trt`:
+8. TensorRT engine (required for the default `DETECTOR=yolov5`; about 15 minutes of GPU, with the robot idle), in `~/odin_test/yolo_trt`:
    ```bash
    ~/odin-perception/.venv/bin/python export_onnx.py
    /usr/src/tensorrt/bin/trtexec --onnx=yolov5l.onnx --saveEngine=yolov5l_fp16.engine --fp16 \
      --minShapes=images:1x3x256x256 --optShapes=images:1x3x544x640 --maxShapes=images:1x3x640x640 \
      --memPoolSize=workspace:2048
    ```
-   To compare it with the PyTorch service first, run it on port 8751
-   (`YOLO_GPU_PORT=8751 ~/odin-perception/.venv/bin/python yolo_trt_service.py`) and then `compare.py`.
-   Rebuild the engine after a JetPack / TensorRT update; until then the PyTorch fallback is used.
+   (or `yolo_trt/build_engine.sh`, which does both inside `odin-gpu`). Rebuild the engine after a JetPack / TensorRT
+   update. Other detectors and trackers: §5.1.
 
 **Both machines**
 - Keep the clocks of the Go2 and the AGX synchronized (NTP, e.g. systemd-timesyncd with a short poll interval):
@@ -250,7 +279,8 @@ Not in the images, so still needed on a new Go2: the ONS2 workspace in `~/ons2` 
    Florence-2 in about 1–2 minutes (by hand: `start_odin_agx.sh go2`, `start_depth_agx.sh`,
    `start_yolo_gpu_agx.sh`, `start_perception_agx.sh`).
 3. **Go2:** start ONS2: `~/ons2_docker/ons2_start.sh --map=<map_name> --with-yolo-agx`, adding `--with-bridge` only
-   when the robot should walk. Add `--with-cloud` to also run `cloud_publisher` (JSON for the cloud link, see `cloud/README.md`;
+   when the robot should walk. Add `--with-semantic-map` to keep the detected objects in the map frame
+   (`semantic_map/README.md`; Foxglove / RViz: `/semantic_map/markers` on `/map`). Add `--with-cloud` to also run `cloud_publisher` (JSON for the cloud link, see `cloud/README.md`;
    it also starts the ROS 1 → ROS 2 bridge `odin-bridge` if needed). The cloud side itself is the Pulse profile in ardia-robotics.
 4. **Laptop:** open Foxglove, connect to `ws://<GO2_WIFI_IP>:8765` and import the layout from `foxglove/`.
 
@@ -266,7 +296,7 @@ add processes to it and need the driver running first. Nothing needs to be start
 |---|---|---|
 | `driver`, `cam` | `start_odin_agx.sh go2` | `driver.log`, `cam.log` |
 | `depth` | `start_depth_agx.sh` | `depth.log` |
-| `yolo` | `start_yolo_gpu_agx.sh` | `yolo.log` (the GPU service logs to `~/odin_test/logs/yolo_gpu_service.log`) |
+| `yolo` | `start_yolo_gpu_agx.sh` | `yolo.log` (the detector service logs to `~/odin_test/logs/gpu/yolosvc.log`) |
 | `capture`, `relay` | `start_perception_agx.sh` | `capture.log`, `relay.log` |
 
 ```bash
@@ -274,7 +304,7 @@ docker exec odin-agx ls /run/odin                 # processes started (NAME.pid)
 docker exec odin-agx bash -c "source /opt/ros/noetic/setup.bash; rosnode list"   # ROS nodes
 tail -f ~/odin_test/logs/agx/driver.log           # follow one component
 ~/odin_test/stop_odin_agx.sh depth                # stop the driver + camera + depth (also: perception, all)
-~/odin_test/stop_yolo_gpu_agx.sh                  # stop the YOLO node and its GPU service
+~/odin_test/stop_yolo_gpu_agx.sh                  # stop the detector node and its GPU service
 ```
 
 - **Restarting the driver** (by hand or by the watchdog) keeps the container and the other processes.
@@ -287,10 +317,9 @@ tail -f ~/odin_test/logs/agx/driver.log           # follow one component
   `odin-perception-cmd`): the first `start_odin_agx.sh` removes them and creates the single container. Copy
   `agx/*` (including `agx_lib.sh`) to `~/odin_test/`, `agx/system/*.sh` to `/usr/local/bin/`, and run
   `sudo systemctl restart odin-watchdog`.
-- **GPU services are not in `odin-agx`** (Python 3.10 wheels): the YOLOv5l TensorRT / PyTorch service and Florence-2 run in
-  `odin-gpu` or on the host, so `docker logs` is no longer where to look; use the log files: in `odin-gpu`
-  `~/odin_test/logs/gpu/yolosvc.log` and `florence.log`, on the host `~/odin_test/logs/yolo_gpu_service.log` and
-  `~/perception_test/florence_service.log`.
+- **GPU services are not in `odin-agx`** (Python 3.10 wheels): the detector service runs in `odin-gpu`, Florence-2 there
+  or on the host, so `docker logs` is no longer where to look; use the log files: `~/odin_test/logs/gpu/yolosvc.log` and
+  `florence.log` (Florence-2 on the host: `~/perception_test/florence_service.log`).
 
 ### Everything on the Go2 Jetson (no AGX)
 
@@ -302,8 +331,8 @@ stream, depth). Only the Go2 needs `network.env`, and `AGX_IP` can stay empty.
 2. `start_odin_remote.sh`, then `~/odin_test/start_odin_agx.sh same` (the mode `same` joins the master of `ons2-go2` on this
    machine; no cable wait), then `start_depth_agx.sh`, then `ons2_start.sh --map=<map_name> --with-yolo`.
 3. YOLO runs on the CPU (ONS2's own YOLOv5s, about 1-4 Hz) and there is no Florence-2, unless the GPU environment of the AGX is
-   installed on the Go2 too (`~/odin-perception` with its venv and the Florence-2 model, the YOLOv5l weights and the TensorRT
-   engine, see §GPU container); then use `start_yolo_gpu_agx.sh`, `start_perception_agx.sh` and `--with-yolo-agx` as in §7.
+   installed on the Go2 too (the image `odin-gpu:go2`, the detector's model files and the YOLOv5l TensorRT engine, see
+   §GPU container); then use `start_yolo_gpu_agx.sh`, `start_perception_agx.sh` and `--with-yolo-agx` as in §7.
    Measured on the Go2 (Orin NX, JetPack 6.2): the YOLO debug image runs at about 10 Hz with the GPU path and 1-4 Hz on the CPU.
 
 The watchdog and autostart detect this mode by themselves (the master address belongs to this machine) and skip the GPU
@@ -311,7 +340,7 @@ parts when `~/odin-perception/.venv` does not exist.
 
 ### GPU container `odin-gpu` (optional third container)
 
-Runs the two GPU model services, as the processes `yolosvc` (YOLOv5l TensorRT, port 8750) and `florence` (Florence-2, port 8740),
+Runs the two GPU model services, as the processes `yolosvc` (the detector service, §5.1, port 8750) and `florence` (Florence-2, port 8740),
 instead of running them on the host. The ROS side stays in `odin-agx` (`yolo`, `capture`, `relay`). Host network, so the addresses
 `127.0.0.1:8750` / `:8740` do not change.
 
@@ -319,14 +348,15 @@ instead of running them on the host. The ROS side stays in `odin-agx` (`yolo`, `
   holds the whole Odin-perception setup: cuSPARSELt, a virtualenv with torch 2.8 (Jetson wheel) and the packages pinned in
   `agx/docker/perception-requirements.txt`, the Odin-perception code at a pinned commit with `patches/odin-perception-annotation-boxes.patch`,
   and the Florence-2 model at a pinned revision (downloaded while building; later runs need no internet). Label `odin.perception=baked`.
+  It also has the detector service's packages: BoxMOT (BoT-SORT), SAM 2, Ultralytics (YOLOE) and OpenCLIP.
   Build once from the repository root (internet needed): `docker build -f go2_agx/agx/docker/Dockerfile.gpu -t odin-gpu:go2 .`
   (`odin-yolo:0144` has the same Odin-perception code baked in for the frame server).
 - **Needs on the host:** the Docker `nvidia` runtime (it mounts only the GPU driver; CUDA, cuDNN, TensorRT and Odin-perception come from the
-  images), a JetPack 6.x host, and `~/odin_test` (service code, YOLOv5l weights, the TensorRT engine, mounted at the same path). An older
+  images), a JetPack 6.x host, and `~/odin_test` (service code, detector weights and TensorRT engines, mounted at the same path). An older
   image without the label still gets `~/odin-perception` mounted from the host, as before.
-- **Selection:** `start_yolo_gpu_agx.sh` and `start_perception_agx.sh` use the container when the image exists (created on first use) and the host otherwise.
-  Force one with `GPU_MODE=container` or `GPU_MODE=host`. A copy of a service left on the host is stopped first (it would hold the port).
-- **Stop:** `stop_yolo_gpu_agx.sh` stops the YOLO service (the container stays); `stop_odin_agx.sh all` removes the container.
+- **Selection:** `start_yolo_gpu_agx.sh` always uses the container (created on first use). `start_perception_agx.sh` uses it when the image exists
+  and the host otherwise (Florence-2 only: force one with `GPU_MODE=container` or `GPU_MODE=host`). A copy of a service left on the host is stopped first (it would hold the port).
+- **Stop:** `stop_yolo_gpu_agx.sh` stops the detector service (the container stays); `stop_odin_agx.sh all` removes the container.
 - **TensorRT engine:** it only loads with the TensorRT version that built it. On the Go2 the image has TensorRT 10.3.0, the same as the host
   (JetPack 6.2), and it loaded the engine built on the host; with another version, rebuild the engine (§ Jetson AGX Orin, step 8).
 - **Tested on the Go2** (26 Nov 2026): PyTorch sees the GPU inside the container, `test_stack.sh verify` expects the three containers and
@@ -337,7 +367,7 @@ instead of running them on the host. The ROS side stays in `odin-agx` (`yolo`, `
 `go2_agx/test_stack.sh` starts and checks everything from a PC with SSH access (`STACK=single` for everything on the Go2,
 `STACK=two` for AGX + Go2): `check`, `deploy`, `start`, `verify [--resilience]`, `stop`, `all`. It never starts the chassis
 bridge (so with the bridge running by hand, its safety check fails on purpose). With the image `odin-gpu:go2` on the machine and the GPU path it expects three
-containers (`odin-agx`, `ons2-go2`, `odin-gpu`) and checks their processes; `GPU_MODE=host` forces the host mode. SSH targets and passwords come from the environment (`GO2_SSH`, `GO2_SSHPASS`, ...); see the header of the script. `GO2_SSH=local` runs the whole test on the Go2 itself (no SSH, no password). `CLOUD=1` also starts `cloud_publisher` (`--with-cloud`) and verifies its messages (envelope, identity, `odin.pose.v1`, `odin.status.v1`); see `cloud/README.md`.
+containers (`odin-agx`, `ons2-go2`, `odin-gpu`) and checks their processes; `GPU_MODE=host` forces the host mode (Florence-2 only; the detector always uses `odin-gpu`). SSH targets and passwords come from the environment (`GO2_SSH`, `GO2_SSHPASS`, ...); see the header of the script. `GO2_SSH=local` runs the whole test on the Go2 itself (no SSH, no password). `CLOUD=1` also starts `cloud_publisher` (`--with-cloud`) and verifies its messages (envelope, identity, `odin.pose.v1`, `odin.status.v1`); see `cloud/README.md`.
 
 ### Full test of the stack, with AWS and walking (what was run on 27 Nov 2026)
 
@@ -394,9 +424,9 @@ computer and the AGX, with the same values. The scripts stop with a message whil
 | Variable | Default | Meaning |
 |---|---|---|
 | `ODIN_USER` | user with UID 1000 | AGX user that owns `~/odin_test` (watchdog / autostart run as root) |
-| `YOLO_WEIGHTS` | see `yolo_gpu_service.py` | YOLOv5 weights file |
-| `YOLO_BACKEND` | `tensorrt` | `pytorch` forces the PyTorch service |
-| `YOLO_TRT_ENGINE` | `~/odin_test/yolo_trt/yolov5l_fp16.engine` | TensorRT engine file |
+| `DETECTOR`, `TRACKER`, `CAPTIONER` | `yolov5`, `none`, `none` (the example file: `florence`) | GPU detector selection, in `~/.config/go2_agx/detector.env` (§5.1) |
+| `SEMANTIC_MAP_DIR` | unset (the example `network.env` has `~/ons2/semantic_maps`) | Go2, in `network.env`: where the semantic map saves itself; unset = not saved (`semantic_map/README.md`) |
+| `YOLO_WEIGHTS` | `~/odin_test/yolo/ros_ws/src/yolo_ros/scripts/models/yolov5l.pt` | YOLOv5 PyTorch weights that `yolo_trt/export_onnx.py` turns into the engine |
 | `FLORENCE_CHECKLIST` | `~/perception_test/checklist.yaml` | List used by the Florence command `all` |
 | `ONS2_MAP_PCD` | `~/ons2/ros_ws/src/map_planner/maps/map.pcd` | Point cloud shown by `cloud_view.py` |
 | `GO2_LOG_DIR` | `~/ons2/logs` | Logs, including the follow log |
@@ -405,13 +435,16 @@ computer and the AGX, with the same values. The scripts stop with a message whil
 
 ## 9. Not included in this repository
 
-- **Model weights** (YOLOv5, Florence-2): download them from their official sources. The ONNX file and the TensorRT
-  engine are generated on the AGX (§6) and are specific to its TensorRT version.
+- **Model weights** (YOLOv5, RF-DETR, YOLOE, OSNet, SAM 2, OpenCLIP, Florence-2): from their official sources. They come
+  with the robot's setup (list of files: `agx/detector/README.md`); TensorRT engines are built on the device and are
+  specific to its TensorRT version (only YOLOv5's has a build script here).
 - **Maps and missions** (point clouds, occupancy grids, relocalization maps, waypoint files): they are specific to
   each site; create your own with the upstream map tutorial.
 - **Logs** generated at run time.
 - **Local backup copies** and earlier experiments not used by this setup.
 - **Site network details and credentials.**
+- **The cloud side** (cloud and media gateways, AWS IoT / KVS, their credentials): the Pulse profile in ardia-robotics,
+  branch `go2-demo`. This repo only publishes the ROS topics it reads (`cloud/README.md`).
 
 ---
 
@@ -419,7 +452,7 @@ computer and the AGX, with the same values. The scripts stop with a message whil
 
 - The Odin1 USB 3 link is sensitive to cable quality and strain; the watchdog recovers from drops but a short,
   well-secured cable is required.
-- With TensorRT the detector keeps up with the camera (~10 Hz); with the PyTorch fallback it runs at about 4 Hz.
+- The detector keeps up with the camera (~10 Hz) with YOLOv5 on TensorRT (measured); YOLOE + a tracker is estimated to as well (`agx/detector/README.md` §6).
   Detection of small or partially hidden objects from the robot's low viewpoint is limited.
 - Florence-2 *base* finds and describes objects but does not answer free-form questions.
 - `go N` stalled once (27 Nov, `go 2`: NeuPAN kept sending about 0.1 m/s with no movement and the mission gave up 1.3 m from the chair; cause not found). A later `go F1` on the same images completed. One success is not a fix.
@@ -433,14 +466,19 @@ Built on [Odin Navigation Stack 2](https://github.com/ManifoldTechLtd/Odin-Nav-S
 - The additions in this branch are distributed under the **GNU GPL v3.0**, like ONS2 (see `LICENSE`).
 - Files copied from Apache-2.0 sources keep their original copyright and license header (or, where the original
   has none, a note of where they come from) and say what was modified: `ros_ws/src/yolo_ros/scripts/yolo_detector.py`, `ros_ws/src/yolo_ros/launch/yolo_query_only.launch`,
-  `robots/go2_agx/neupan/*.yaml`, `go2_agx/agx/yolo_gpu/yolo_detector_gpu.py`, `go2_agx/agx/control_command_agx.yaml`
+  `robots/go2_agx/neupan/*.yaml`, `go2_agx/agx/control_command_agx.yaml`
   and `go2_agx/agx/odin_depth.launch`.
 
 Third-party components, used but not included here (each keeps its own license):
 
 | Component | License | How it is used |
 |---|---|---|
-| [YOLOv5](https://github.com/ultralytics/yolov5) | AGPL-3.0 | upstream submodule; loaded by the YOLO GPU service |
+| [YOLOv5](https://github.com/ultralytics/yolov5) | AGPL-3.0 | upstream submodule; its YOLOv5l weights become the detector's TensorRT engine |
+| [RF-DETR](https://github.com/roboflow/rf-detr) | Apache-2.0 | detector (`DETECTOR=rfdetr`) |
+| [BoxMOT](https://github.com/mikel-brostrom/boxmot) (BoT-SORT, OSNet) | AGPL-3.0 | trackers, in the `odin-gpu` image |
+| [Ultralytics](https://github.com/ultralytics/ultralytics) (YOLOE) | AGPL-3.0 | detector (`DETECTOR=yoloe`), in the `odin-gpu` image |
+| [SAM 2](https://github.com/facebookresearch/sam2) | Apache-2.0 | tracker (`TRACKER=sam2`), in the `odin-gpu` image |
+| [OpenCLIP](https://github.com/mlfoundations/open_clip) (ViT-B/32, LAION-2B weights) | MIT | object appearance embeddings for the semantic map queries, in the `odin-gpu` image |
 | [NeuPAN](https://github.com/hanruihua/NeuPAN) | GPL-3.0 | part of ONS2 |
 | [odin_ros_driver](https://github.com/manifoldsdk/odin_ros_driver) | Apache-2.0 | upstream submodule; built in `Dockerfile.driver` |
 | [Odin-perception](https://github.com/ManifoldTechLtd/Odin-perception) | Apache-2.0 (see its `NOTICE`) | installed separately; `patches/` holds a small fix for it |
