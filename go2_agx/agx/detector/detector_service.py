@@ -50,12 +50,10 @@ API. Images are raw BGR uint8 bytes with the header X-Shape: "h,w"; boxes are [x
 """
 import base64
 import collections
-import concurrent.futures
 import json
 import sys
 import time
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cv2
 import numpy as np
@@ -63,6 +61,7 @@ import numpy as np
 from captioners import make_captioner
 from detectors import make_detector
 from embedder import Embedder
+from http_service import JsonHandler, on_model_thread, serve as serve_http
 from trackers import iou_matrix, make_tracker
 
 PORT = 8750
@@ -299,31 +298,8 @@ def pack(vec):
     return base64.b64encode(np.asarray(vec, np.float16).tobytes()).decode()
 
 
-MODEL_THREAD = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="model")
-
-
-def on_model_thread(fn, *a, **k):
-    return MODEL_THREAD.submit(fn, *a, **k).result()
-
-
 def serve(pipe, port):
-    class H(BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-
-        def log_message(self, *a):
-            pass
-
-        def _send(self, code, body, ctype="application/json"):
-            body = (body if isinstance(body, str) else json.dumps(body)).encode()
-            self.send_response(code)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def _body(self):
-            return self.rfile.read(int(self.headers.get("Content-Length", "0")))
-
+    class H(JsonHandler):
         def _image(self):   # read straight into a writable buffer (trackers may write into the image): no extra copy
             h, w = [int(v) for v in self.headers.get("X-Shape", "").split(",")]
             buf = bytearray(int(self.headers.get("Content-Length", "0")))
@@ -372,8 +348,7 @@ def serve(pipe, port):
             except Exception as e:   # never kill the service on one bad request
                 self._send(500, {"error": "%s: %s" % (type(e).__name__, e)})
 
-    print("listening on 127.0.0.1:%d" % port, flush=True)
-    ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+    serve_http(H, port, "Detector service")
 
 
 if __name__ == "__main__":

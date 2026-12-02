@@ -26,11 +26,12 @@ TF map <- camera (at the photo's time) ─────┼─► semantic_map ─
 
 ## Run
 
-On the Go2, with the GPU detector running on the AGX (`start_yolo_gpu_agx.sh`) and the lidar depth image
+Set `SEMANTIC_MAP=object` (or `object+embedding`, with the dense map too) in `~/.config/go2_agx/network.env`, then
+on the Go2, with the GPU detector running on the AGX (`start_yolo_gpu_agx.sh`) and the lidar depth image
 (`start_depth_agx.sh`):
 
 ```bash
-~/ons2_docker/ons2_start.sh --map=<map> --with-yolo-agx --with-semantic-map
+~/ons2_docker/ons2_start.sh --map=<map> --with-yolo-agx
 ```
 
 It runs in the tmux window `semmap` (log `~/ons2/logs/semantic_map.log`). In Foxglove or RViz, add

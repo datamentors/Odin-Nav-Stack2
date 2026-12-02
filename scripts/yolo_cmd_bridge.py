@@ -682,7 +682,7 @@ def main():
                 text = mq.group(2).strip()
                 ans = map_query(text)
                 if ans is None:
-                    say("> %s\nNo answer from the semantic map (ons2_start.sh --with-semantic-map)." % cmd); return
+                    say("> %s\nNo answer from the semantic map (SEMANTIC_MAP=object in network.env)." % cmd); return
                 rx, ry = robot_xy(tfb)
                 rows = ["  #%-3d %-14s score %.2f  %5.1f m away  (map %.1f, %.1f)"
                         % (m["id"], m["label"], m["score"], math.hypot(m["position"][0] - rx, m["position"][1] - ry),

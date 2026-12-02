@@ -36,7 +36,8 @@ whole stack: `go2_agx/README.md` §7):
 3. AGX: the detector, `~/odin_test/start_yolo_gpu_agx.sh`
 4. AGX, optional: Florence-2, `~/odin_test/start_perception_agx.sh`
 5. Go2: ONS2 with the detector on the AGX, `~/ons2_docker/ons2_start.sh --map=<map> --with-yolo-agx` (add
-   `--with-semantic-map` for the semantic map, `--with-cloud` for the cloud link)
+   `--with-cloud` for the cloud link). The semantic maps follow `SEMANTIC_MAP` in `network.env` (`object`,
+   `embedding`, `object+embedding`, `none`): the object map starts here with ONS2, the dense map with the detector
 
 | Process | Container | What |
 |---|---|---|
@@ -167,4 +168,7 @@ the debug image, because ROS 1 `vision_msgs` has no field for them.
 | `embedder.py` | OpenCLIP embeddings of object images and texts |
 | `captioners.py` | captioners behind one interface: `none`, `florence` (the Florence-2 service's `/caption`) |
 | `detector_node.py` | ROS 1 node (Python 3.8, no torch): only messages; the per-frame work (box → 3D, masks, crops, debug image) is in `../perception_core/` |
-| `tests/` | offline tests, no GPU or ROS (a scripted fake detector): `PYTHONPATH=go2_agx/agx:go2_agx/agx/detector python3 -m pytest go2_agx/agx` (also runs `perception_core/tests`) |
+| `../setup_models.py` | downloads and prepares every model (weights, ONNX, TensorRT engines, the dense map's cache) with its license and link; one function per model, all by default |
+| `http_service.py` | the HTTP side shared by the GPU services (JSON handler, model thread, server) |
+| `dense_map.py`, `dense_map_service.py`, `dense_map_node.py` | the dense semantic map (RayFronts): adapter, GPU service (:8760), ROS 1 node on `/map/semantic/*`; see `DENSE_MAP.md` |
+| `tests/` | offline tests, no GPU or ROS (a scripted fake detector, a fake encoder for the dense map): `PYTHONPATH=go2_agx/agx:go2_agx/agx/detector:go2_agx/third_party/RayFronts python3 -m pytest go2_agx/agx` (also runs `perception_core/tests`) |

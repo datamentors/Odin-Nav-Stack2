@@ -13,3 +13,6 @@
 	path = odin_rtk_fusion
 	url = https://github.com/ManifoldTechLtd/Odin-RTK.git
 	branch = main
+[submodule "go2_agx/third_party/RayFronts"]
+	path = go2_agx/third_party/RayFronts
+	url = https://github.com/RayFronts/RayFronts.git

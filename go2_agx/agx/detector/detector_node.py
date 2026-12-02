@@ -27,7 +27,6 @@ import collections
 import json
 import threading
 import time
-import urllib.request
 
 import cv2
 import numpy as np
@@ -40,25 +39,11 @@ from vision_msgs.msg import (Detection2D, Detection2DArray, Detection3D, Detecti
                              ObjectHypothesisWithPose)
 
 from perception_core import geometry as G, perception as P
+from perception_core.service import Service
 
 SERVICE_URL = "http://127.0.0.1:8750"           # detector_service.py
 RGB_TOPIC, DEPTH_TOPIC = "/odin1/image/undistorted", "/odin1/depth_img_competetion"
 CAMERA_FRAME, CALIB_FILE = "camera_link", "/calib.yaml"   # the Odin1 driver's calibration in odin-agx
-
-
-class Service:
-    def __init__(self, url):
-        self.url = url
-
-    def get(self, path, timeout=3):
-        return json.loads(urllib.request.urlopen(self.url + path, timeout=timeout).read())
-
-    def post(self, path, data, headers=None, timeout=5):
-        req = urllib.request.Request(self.url + path, data=data, headers=headers or {}, method="POST")
-        return json.loads(urllib.request.urlopen(req, timeout=timeout).read())
-
-    def post_json(self, path, obj, timeout=5):
-        return self.post(path, json.dumps(obj).encode(), {"Content-Type": "application/json"}, timeout)
 
 
 class DetectorNode:

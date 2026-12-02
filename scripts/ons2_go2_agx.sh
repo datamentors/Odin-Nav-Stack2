@@ -104,7 +104,7 @@ if [[ "${ONS2_CLOUD:-0}" = "1" ]]; then
   ons2_log "w6 cloud_publisher (window cloud; needs the ROS 1 -> ROS 2 bridge odin-bridge for the cloud side)"
 fi
 if [[ "${ONS2_SEMMAP:-0}" = "1" ]]; then
-  # OUR: --with-semantic-map = semantic map MVP (go2_agx/semantic_map/README.md): /perception/objects -> objects in the map frame
+  # OUR: SEMANTIC_MAP object / object+embedding (network.env, read by ons2_start.sh) = semantic map MVP (go2_agx/semantic_map/README.md): /perception/objects -> objects in the map frame
   ons2_start_window "${SESSION}" semmap "${ENV_PREFIX} && ${CORE_PATH} && python3 ${REPO_ROOT}/go2_agx/semantic_map/semantic_map_node.py _save_dir:='${SEMANTIC_MAP_DIR:-}' 2>&1 | tee ${LOG_DIR}/semantic_map.log"
   ons2_log "w7 semantic_map (window semmap: /semantic_map/objects, /semantic_map/markers)"
 fi

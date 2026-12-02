@@ -37,7 +37,7 @@ echo "== $PASS ok, $WARN warn, $FAIL fail"
 
 ts=$(date +%Y%m%d_%H%M%S)
 echo "== submodules"
-(cd "$REPO" && git submodule update --init yolov5 ros_ws/src/odin_ros_driver) || { echo "submodules failed"; exit 1; }
+(cd "$REPO" && git submodule update --init yolov5 ros_ws/src/odin_ros_driver go2_agx/third_party/RayFronts) || { echo "submodules failed"; exit 1; }
 [ -f "$REPO/yolov5/hubconf.py" ] || { echo "yolov5 submodule is empty"; exit 1; }
 
 echo "== network.env"
@@ -55,6 +55,7 @@ rsync -a --backup --suffix=".bak_$ts" --exclude detbench --exclude tests --exclu
 rsync -a --backup --suffix=".bak_$ts" "$REPO/go2_agx/agx/yolo_gpu/" ~/odin_test/yolo_gpu/ && echo "  ~/odin_test/yolo_gpu/"
 rsync -a --backup --suffix=".bak_$ts" "$REPO/go2_agx/agx/yolo_trt/" ~/odin_test/yolo_trt/ && echo "  ~/odin_test/yolo_trt/"
 rsync -a --exclude .git "$REPO/yolov5/" ~/odin_test/yolo_gpu/yolov5/ && echo "  ~/odin_test/yolo_gpu/yolov5/ (the YOLOv5 code)"
+rsync -a --exclude .git "$REPO/go2_agx/third_party/RayFronts/" ~/odin_test/RayFronts/ && echo "  ~/odin_test/RayFronts/ (the dense map's RayFronts code)"
 if [ -f ~/odin_test/control_command_agx.yaml ]; then echo "  kept the existing ~/odin_test/control_command_agx.yaml (it names the relocalization map)"
 else
   rm_=${RELOC_MAP:-restaurante_prueba.bin}
@@ -91,6 +92,7 @@ fi
 
 echo; echo "== done. Still to do by hand:"
 [ -f ~/odin_nav_stack/docker/maps/relocalization/"${RELOC_MAP:-restaurante_prueba.bin}" ] || echo "  - copy the map to ~/odin_nav_stack/docker/maps/relocalization/${RELOC_MAP:-restaurante_prueba.bin}"
+[ -f ~/odin_test/models/dense_map/torch/hub/checkpoints/radio-v2.5-b_half.pth.tar ] || echo "  - all models at once (detectors, trackers, embeddings, Florence-2, dense map; licenses inside): ~/odin_test/setup_models.py (how to run it: its header)"
 [ -f ~/odin_test/yolo_trt/yolov5l_fp16.engine ] || echo "  - TensorRT engine (needed for DETECTOR=yolov5, the default): ./go2_agx/install.sh --engine   (or ~/odin_test/yolo_trt/build_engine.sh)"
 [ -f ~/ons2/ros_ws/devel/setup.bash ] || echo "  - ONS2 workspace: ./go2_agx/install.sh --ons2"
 [ -d ~/odin_test/models ] || echo "  - the other detector / tracker models in ~/odin_test/models (list: go2_agx/agx/detector/README.md)"

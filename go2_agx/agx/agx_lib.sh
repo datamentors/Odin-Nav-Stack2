@@ -86,6 +86,9 @@ GPU_CTR=${GPU_CTR:-odin-gpu}
 GPU_IMAGE=${GPU_IMAGE:-odin-gpu:go2}
 GPU_LOGS=$D/logs/gpu
 DET_PORT=8750   # the GPU detector service (detector/detector_service.py, process yolosvc)
+# SEMANTIC_MAP (detector.env): which semantic maps run. semantic_map_has VALUE object|embedding
+semantic_map_valid() { case "$1" in object+embedding|object|embedding|none) return 0 ;; *) return 1 ;; esac; }
+semantic_map_has() { case "+$1+" in *"+$2+"*) return 0 ;; *) return 1 ;; esac; }
 gpu_in_container() {
   case "${GPU_MODE:-auto}" in container) return 0 ;; host) return 1 ;; *) docker image inspect $GPU_IMAGE >/dev/null 2>&1 ;; esac
 }

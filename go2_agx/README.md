@@ -141,9 +141,9 @@ map, so they can be used by `go F#`.
 | Path | Contents |
 |---|---|
 | `go2/` | `start_odin_remote.sh` / `stop_odin_remote.sh` (create / remove the container `ons2-go2` with the ROS 1 master), `ons2_start.sh` / `ons2_stop.sh` (start / stop ONS2 inside it), `Dockerfile` (image `ons2:go2`), `start_bridge.sh` / `stop_bridge.sh` (optional ROS 1 ↔ ROS 2 bridge, container `odin-bridge`), `fastdds_udp.xml` (for the bridge), `remote_monitor_start.sh` (upstream web monitor on the Go2 host) |
-| `agx/` | `agx_lib.sh` (helpers for the single container `odin-agx`, one process per component, and for the container `odin-gpu`), `start_odin_agx.sh` / `stop_odin_agx.sh` (creates the container, starts / stops the Odin1 driver), `start_depth_agx.sh`, `start_yolo_gpu_agx.sh` / `stop_yolo_gpu_agx.sh`, `start_perception_agx.sh` (Florence-2), `florence_service.py`, `florence_cmd_relay.py`, `cam_stream.py` (MJPEG camera view), `fix_odin_usb.sh`, `control_command_agx.yaml`, `odin_depth.launch`, `checklist.example.yaml` (for the Florence command `all`) |
+| `agx/` | `agx_lib.sh` (helpers for the single container `odin-agx`, one process per component, and for the container `odin-gpu`), `start_odin_agx.sh` / `stop_odin_agx.sh` (creates the container, starts / stops the Odin1 driver), `start_depth_agx.sh`, `start_yolo_gpu_agx.sh` / `stop_yolo_gpu_agx.sh`, `start_dense_map_agx.sh` / `stop_dense_map_agx.sh` (dense semantic map), `setup_models.py` (downloads and prepares every model, with licenses), `start_perception_agx.sh` (Florence-2), `florence_service.py`, `florence_cmd_relay.py`, `cam_stream.py` (MJPEG camera view), `fix_odin_usb.sh`, `control_command_agx.yaml`, `odin_depth.launch`, `checklist.example.yaml` (for the Florence command `all`) |
 | `agx/detector/` | The GPU detector, see §5.1: `detector_service.py` (HTTP service on 127.0.0.1:8750: detector + tracker), `detectors.py` (YOLOv5, RF-DETR, YOLOE), `trackers.py` (IoU, BoT-SORT, SAM 2), `embedder.py` (OpenCLIP), `captioners.py` (none, Florence-2), `detector_node.py` (ROS node, upstream `yolo_detector` topics + tracks), `tests/` |
-| `agx/perception_core/` | The ROS-free logic of the detector node, the Florence relay, the semantic map and follow-with-tracker: `geometry.py` (box → 3D from the lidar depth, camera → map), `perception.py`, `object_store.py`, `debug_bev_image.py` (top view of the saved semantic map); tests in `tests/` (not deployed; `PYTHONPATH=go2_agx/agx:go2_agx/agx/detector python3 -m pytest go2_agx/agx`) |
+| `agx/perception_core/` | The ROS-free logic of the detector node, the Florence relay, the semantic map and follow-with-tracker: `geometry.py` (box → 3D from the lidar depth, camera → map), `perception.py`, `object_store.py`, `semantic_grid.py` (the dense map in the `/map` cells), `service.py` (client of the GPU services), `debug_bev_image.py` (top view of the saved semantic map); tests in `tests/` (not deployed; `PYTHONPATH=go2_agx/agx:go2_agx/agx/detector:go2_agx/third_party/RayFronts python3 -m pytest go2_agx/agx`) |
 | `agx/yolo_gpu/` | `yolo5_stubs.py` (lets `yolo_trt/export_onnx.py` load the YOLOv5 code without its training extras) |
 | `agx/yolo_trt/` | `get_weights.sh` (YOLOv5 weights), `export_onnx.py` (YOLOv5l → ONNX), `build_engine.sh` (TensorRT FP16 engine) |
 | `detector.env.example` | Detector / tracker selection, copied to `~/.config/go2_agx/detector.env` |
@@ -153,8 +153,9 @@ map, so they can be used by `go F#`.
 | `ros2/` | The ROS 2 port (`ros2_ws/src/go2_agx_ros2`, `go2_leg_bridge`, the Odin1 ROS 2 driver image), not yet the real Go2's stack. See [`ros2/README.md`](ros2/README.md) |
 | `build_images.sh`, `push_images.sh`, `pull_images.sh` | build the 5 images from the repo; publish the three that run the stack to AWS ECR (dry run by default) / pull them on another Go2 |
 | `install.sh`, `test_stack.sh`, `walk_monitor.py` | host set-up; start and check everything (`CLOUD=1` adds the cloud link); the walking test of one goal (moves the robot with the chassis bridge on) |
-| `semantic_map/` | Semantic map (`semantic_map_node.py`, Go2): the objects the detectors see, kept in the map frame with label, size, appearance and image; text queries (`where`, `go to`); saved to disk; start with `ons2_start.sh ... --with-semantic-map`. See its `README.md` |
+| `semantic_map/` | Semantic map (`semantic_map_node.py`, Go2): the objects the detectors see, kept in the map frame with label, size, appearance and image; text queries (`where`, `go to`); saved to disk; started by `ons2_start.sh` with `SEMANTIC_MAP=object` (or `object+embedding`) in `network.env`. See its `README.md` |
 | `foxglove/` | Layout with 3D view, camera / YOLO / Florence images, command panels and STOP / RESET buttons |
+| `third_party/RayFronts` | Git submodule: [RayFronts](https://github.com/RayFronts/RayFronts) (MIT), the library of the dense semantic map (`agx/detector/DENSE_MAP.md`); copied to `~/odin_test/RayFronts` by `install.sh` |
 | `patches/` | `odin-perception-annotation-boxes.patch` (separate `Odin-perception` repository: boxes were never drawn on the annotated image) and `odin_ros_driver-optional-no-raw-rgb.patch` (optional switch to publish only the compressed image) |
 
 **One container (AGX):** all ROS 1 parts run in `odin-agx` as processes named `driver`, `cam`, `depth`, `yolo`,
@@ -190,6 +191,16 @@ cp go2_agx/detector.env.example ~/.config/go2_agx/detector.env      # once; then
 ~/odin_test/start_yolo_gpu_agx.sh                                    # or: --detector yoloe --tracker sam2
 GO2_SSH=local ./go2_agx/test_stack.sh all                            # full check on the Go2
 ```
+
+### 5.2 Semantic maps
+
+`SEMANTIC_MAP` in `~/.config/go2_agx/network.env` (same value on both machines) picks them: `object` (the objects the
+detector sees, in the map frame, with appearance and text queries: `semantic_map/README.md`, started by
+`ons2_start.sh` on the Go2), `embedding` (a dense language-aligned map of all views in the `/map` cells, RayFronts:
+`agx/detector/DENSE_MAP.md`, started with the detector by `start_yolo_gpu_agx.sh` on the AGX; text queries on
+`/map/semantic/query`, the answer on `/map/semantic/relevancy` over `/map`), `object+embedding` or `none`.
+All models of the detector, trackers, embeddings, Florence-2 and the dense map are prepared once by
+`agx/setup_models.py` (licenses and links in its header; the dense map's RADIO v2.5-B is non-commercial).
 
 ---
 
@@ -279,8 +290,10 @@ Not in the images, so still needed on a new Go2: the ONS2 workspace in `~/ons2` 
    Florence-2 in about 1–2 minutes (by hand: `start_odin_agx.sh go2`, `start_depth_agx.sh`,
    `start_yolo_gpu_agx.sh`, `start_perception_agx.sh`).
 3. **Go2:** start ONS2: `~/ons2_docker/ons2_start.sh --map=<map_name> --with-yolo-agx`, adding `--with-bridge` only
-   when the robot should walk. Add `--with-semantic-map` to keep the detected objects in the map frame
-   (`semantic_map/README.md`; Foxglove / RViz: `/semantic_map/markers` on `/map`). Add `--with-cloud` to also run `cloud_publisher` (JSON for the cloud link, see `cloud/README.md`;
+   when the robot should walk. The semantic maps follow `SEMANTIC_MAP` in
+   `network.env`: `object` keeps the detected objects in the map frame (`semantic_map/README.md`; Foxglove / RViz:
+   `/semantic_map/markers` on `/map`), `embedding` the dense map of all views (`agx/detector/DENSE_MAP.md`;
+   `/map/semantic/relevancy`), `object+embedding` both, `none`. Add `--with-cloud` to also run `cloud_publisher` (JSON for the cloud link, see `cloud/README.md`;
    it also starts the ROS 1 → ROS 2 bridge `odin-bridge` if needed). The cloud side itself is the Pulse profile in ardia-robotics.
 4. **Laptop:** open Foxglove, connect to `ws://<GO2_WIFI_IP>:8765` and import the layout from `foxglove/`.
 
@@ -298,6 +311,7 @@ add processes to it and need the driver running first. Nothing needs to be start
 | `depth` | `start_depth_agx.sh` | `depth.log` |
 | `yolo` | `start_yolo_gpu_agx.sh` | `yolo.log` (the detector service logs to `~/odin_test/logs/gpu/yolosvc.log`) |
 | `capture`, `relay` | `start_perception_agx.sh` | `capture.log`, `relay.log` |
+| `densemap` | `start_dense_map_agx.sh` (via `start_yolo_gpu_agx.sh` with `SEMANTIC_MAP` embedding) | `densemap.log` (the service: `~/odin_test/logs/gpu/densesvc.log`) |
 
 ```bash
 docker exec odin-agx ls /run/odin                 # processes started (NAME.pid) and wanted (NAME.on)

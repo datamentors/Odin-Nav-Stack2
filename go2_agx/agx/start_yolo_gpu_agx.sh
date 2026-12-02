@@ -3,21 +3,26 @@
 # ~/odin_test/detector/README.md. Two processes:
 #   yolosvc  detector/detector_service.py in the container odin-gpu, 127.0.0.1:8750
 #   yolo     detector/detector_node.py in the container odin-agx (ROS node /yolo_detector)
-# Selection: DETECTOR, TRACKER and CAPTIONER in ~/.config/go2_agx/detector.env (template go2_agx/detector.env.example); the options
-# override it for this start only (the watchdog and autostart start without options).
+# Selection: DETECTOR, TRACKER and CAPTIONER in ~/.config/go2_agx/detector.env (template go2_agx/detector.env.example);
+# SEMANTIC_MAP in ~/.config/go2_agx/network.env: with "embedding" or "object+embedding" the dense semantic map is
+# (re)started with the detector (start_dense_map_agx.sh), otherwise it is stopped. The options override them for this
+# start only (the watchdog and autostart start without options).
 # Needs start_odin_agx.sh and start_depth_agx.sh first; Go2: ons2_start.sh --with-yolo-agx.
 # Stop: ~/odin_test/stop_yolo_gpu_agx.sh
 D=$HOME/odin_test; DET=$D/detector; mkdir -p $D/logs; . $D/agx_lib.sh
 [ -f ~/.config/go2_agx/detector.env ] && . ~/.config/go2_agx/detector.env
+CONF="${GO2_AGX_CONF:-$HOME/.config/go2_agx/network.env}"; [ -f "$CONF" ] && . "$CONF"   # SEMANTIC_MAP
 while [ $# -gt 0 ]; do
   case $1 in
     --detector) DETECTOR=$2; shift 2 ;;
     --tracker)  TRACKER=$2; shift 2 ;;
     --captioner) CAPTIONER=$2; shift 2 ;;
-    *) echo "usage: $0 [--detector yolov5|rfdetr|yoloe|none] [--tracker none|iou|botsort|botsort_reid|sam2] [--captioner none|florence]"; exit 1 ;;
+    --semantic-map) SEMANTIC_MAP=$2; shift 2 ;;
+    *) echo "usage: $0 [--detector yolov5|rfdetr|yoloe|none] [--tracker none|iou|botsort|botsort_reid|sam2] [--captioner none|florence] [--semantic-map object+embedding|object|embedding|none]"; exit 1 ;;
   esac
 done
-DETECTOR=${DETECTOR:-yolov5}; TRACKER=${TRACKER:-none}; CAPTIONER=${CAPTIONER:-none}
+DETECTOR=${DETECTOR:-yolov5}; TRACKER=${TRACKER:-none}; CAPTIONER=${CAPTIONER:-none}; SEMANTIC_MAP=${SEMANTIC_MAP:-none}
+semantic_map_valid "$SEMANTIC_MAP" || { echo "SEMANTIC_MAP=$SEMANTIC_MAP: use object+embedding, object, embedding or none"; exit 1; }
 agx_alive driver || { echo "First run: ~/odin_test/start_odin_agx.sh go2"; exit 1; }
 agx_alive depth || echo "WARNING: no depth (start_depth_agx.sh): detections will have no 3D position"
 
@@ -40,3 +45,6 @@ if grep -q "initialized with" $(agx_log yolo) 2>/dev/null; then
 else
   echo "Detector node not ready: tail $(agx_log yolo)"; tail -8 $(agx_log yolo) 2>&1; exit 1
 fi
+
+# 3. Dense semantic map (SEMANTIC_MAP with embedding): restarted with the detector, as its own two processes
+if semantic_map_has "$SEMANTIC_MAP" embedding; then $D/start_dense_map_agx.sh; else $D/stop_dense_map_agx.sh >/dev/null; fi
