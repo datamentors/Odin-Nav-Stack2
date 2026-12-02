@@ -1,7 +1,7 @@
 """The dependency-free IoU tracker: IDs stay with moving objects, per class."""
 import numpy as np
 
-from trackers import make_tracker
+from models.trackers import make_tracker
 
 
 def step(trk, rows):

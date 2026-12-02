@@ -103,7 +103,7 @@ def test_a_new_object_with_a_mask_gets_the_mask_over_its_box(pipeline):
 
 def test_captioners_none_and_unknown():
     import pytest
-    from captioners import make_captioner
+    from models.captioners import make_captioner
     assert make_captioner("none").caption(b"jpeg") is None
     with pytest.raises(ValueError):
         make_captioner("gpt")

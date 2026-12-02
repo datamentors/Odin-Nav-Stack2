@@ -1,4 +1,6 @@
-"""Semantic grid: the dense map's features in the cells of the occupancy grid (/map), no torch (numpy only, CPU).
+"""The ROS-free, torch-free part of the dense (embedding) semantic map: its keyframe sizes (shared by the node, which
+reduces a keyframe before sending it, and the service) and the semantic grid, the map's features in the cells of the
+occupancy grid (/map), numpy only.
 
 x, y: the cells of the nav_msgs/OccupancyGrid (its origin, resolution, width, height), so cell (i, j) here is cell
 (i, j) of /map. z: bins of z_bin m from z_min (map frame). Only the cells and bins that were seen are stored (sparse):
@@ -9,9 +11,14 @@ A text is queried with the features of [text] + generic labels (DenseMap.text_fe
 relevancy = the softmax of their cosines (x 100, as RayFronts' compute_cos_sim), the text's share. The 2D answer is
 the best bin of each cell, aligned with /map.
 """
+import os
+
 import numpy as np
 
-MIN_RELEVANCY = 0.5   # a cell is the text's when the text beats all the generic labels
+ENCODER_SIZE = (512, 640)   # (h, w) of the image the encoder sees: multiples of RADIO's 16 px patch, ~ 1296 x 1600
+DEPTH_STRIDE = 4            # the lidar depth image is reduced this much (1296 x 1600 -> 324 x 400): its nearest return
+MAX_DEPTH = 8.0             # m: farther lidar returns are sparse and their pixels' features coarse
+MIN_RELEVANCY = 0.5         # a cell is the text's when the text beats all the generic labels
 
 
 class SemanticGrid:
@@ -40,10 +47,13 @@ class SemanticGrid:
                 keys.append(((j * self.w + i) * self.z_bins + k)[ok])
                 src.append(np.flatnonzero(ok))
         keys, src = np.concatenate(keys), np.concatenate(src)
-        self.keys, inv = np.unique(keys, return_inverse=True)
-        acc = np.zeros((len(self.keys), feat.shape[1]), np.float32)
-        np.add.at(acc, inv, feat[src] * weight[src, None])
-        self.weight = np.bincount(inv, weights=weight[src], minlength=len(self.keys)).astype(np.float32)
+        order = np.argsort(keys, kind="stable")                      # sums per key: sort + reduceat (ufunc.at is slow)
+        keys, src = keys[order], src[order]
+        starts = np.flatnonzero(np.r_[True, keys[1:] != keys[:-1]])
+        w = weight[src]
+        self.keys = keys[starts]
+        self.weight = np.add.reduceat(w, starts).astype(np.float32)
+        acc = np.add.reduceat(feat[src] * w[:, None], starts, axis=0)
         self.feat = (acc / np.maximum(self.weight, 1e-9)[:, None]).astype(np.float16)
 
     def cells(self):
@@ -67,7 +77,10 @@ class SemanticGrid:
     def relevancy_map(self, r):
         """Entry relevancies -> height x width float32: the best bin of each /map cell (-1 = never seen)."""
         m = np.full(self.h * self.w, -1.0, np.float32)
-        np.maximum.at(m, self.keys // self.z_bins, r)
+        cell = self.keys // self.z_bins                              # sorted (keys are): one reduceat per cell
+        if len(cell):
+            starts = np.flatnonzero(np.r_[True, cell[1:] != cell[:-1]])
+            m[cell[starts]] = np.maximum.reduceat(np.asarray(r, np.float32), starts)
         return m.reshape(self.h, self.w)
 
     def occupancy_data(self, rmap):
@@ -91,13 +104,14 @@ class SemanticGrid:
         y = self.origin[1] + (np.average(jj, weights=win) + 0.5) * self.res
         return (float(x), float(y)), float(win.max())
 
-    def nbytes(self):
-        return self.keys.nbytes + self.feat.nbytes + self.weight.nbytes
-
     def save(self, path):
-        np.savez_compressed(path, keys=self.keys, feat=self.feat, weight=self.weight,
-                            geometry=np.array([self.origin[0], self.origin[1], self.res, self.w, self.h,
-                                               self.z_min, self.z_bin, self.z_bins]))
+        """To path (.npz), written to a temporary file first: a crash never leaves half a map."""
+        path = str(path)
+        with open(path + ".tmp", "wb") as f:
+            np.savez_compressed(f, keys=self.keys, feat=self.feat, weight=self.weight,
+                                geometry=np.array([self.origin[0], self.origin[1], self.res, self.w, self.h,
+                                                   self.z_min, self.z_bin, self.z_bins]))
+        os.replace(path + ".tmp", path)
 
     @classmethod
     def load(cls, path):

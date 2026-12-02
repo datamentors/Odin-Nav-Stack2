@@ -11,8 +11,13 @@ import re
 
 import numpy as np
 
+# The Odin1 as the nodes see it: camera image, lidar depth image (pcd2depth, same pixels), frames, calibration file
+RGB_TOPIC, DEPTH_TOPIC = "/odin1/image/undistorted", "/odin1/depth_img_competetion"
+MAP_FRAME, CAMERA_FRAME = "map", "camera_link"   # CAMERA_FRAME: for messages without a frame (OpenCV optical frame)
+CALIB_FILE = "/calib.yaml"                        # the Odin1 driver's calibration (in odin-agx)
 
-def load_intrinsics(path="/calib.yaml"):
+
+def load_intrinsics(path=CALIB_FILE):
     """Pinhole intrinsics from the Odin1 calib.yaml written by the driver (A11 = fx, A22 = fy, u0/v0 = centre, A12 = skew)."""
     txt = open(path).read()
     g = lambda k: float(re.search(r"^\s*%s:\s*([-+0-9.eE]+)" % k, txt, re.M).group(1))
@@ -86,6 +91,32 @@ def box_3d(K, depth, box, percentile=20.0, units=1.0):
     behind = v[(v >= z) & (v <= z + w)]
     d = min(w, 2.0 * (float(np.percentile(behind, 90)) - z)) if behind.size else 0.0
     return unproject(K, (box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0, z), (w, h, d), int(v.size)
+
+
+def pose_matrix(t, r):
+    """t = (tx, ty, tz), r = (qx, qy, qz, qw) -> the 4 x 4 transform (e.g. map <- camera frame from TF)."""
+    x, y, z, w = r
+    m = np.eye(4)
+    m[:3, :3] = [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                 [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                 [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]
+    m[:3, 3] = t
+    return m
+
+
+def scale_intrinsics(K, sx, sy):
+    """Intrinsics (load_intrinsics) of the image scaled by (sx, sy), pixel centres kept."""
+    return {"fx": K["fx"] * sx, "fy": K["fy"] * sy, "skew": K["skew"] * sx,
+            "cx": (K["cx"] + 0.5) * sx - 0.5, "cy": (K["cy"] + 0.5) * sy - 0.5}
+
+
+def reduce_depth(depth, stride, max_depth):
+    """H x W depth (m; 0, NaN, inf = none) -> (H / stride) x (W / stride): the nearest valid depth of each block (the
+    lidar is sparse: a block keeps its nearest return), NaN = none; depths past max_depth dropped."""
+    h, w = (depth.shape[0] // stride) * stride, (depth.shape[1] // stride) * stride
+    d = np.where(np.isfinite(depth) & (depth > 0) & (depth <= max_depth), depth, np.inf)[:h, :w]
+    d = d.reshape(h // stride, stride, w // stride, stride).min(axis=(1, 3))
+    return np.where(np.isfinite(d), d, np.nan).astype(np.float32)
 
 
 def point_to_map(t, r, x, y, z):

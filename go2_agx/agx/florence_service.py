@@ -225,7 +225,7 @@ def _yolo_names():
 
 
 def _yolo_confirms(rgb, b, cls_id):
-    """The GPU detector service (YOLOv5l or RF-DETR, detector/detector_service.py) on crops around box b: does it see
+    """The GPU detector service (YOLOv5l or RF-DETR, services/detector_service.py) on crops around box b: does it see
     class cls_id overlapping b? None = service down. The detector needs context: on a tight crop it misses a chair it
     sees at 0.89 with more room around it, so it tries a crop with 1x and then 2x the object size as margin before
     saying no. track=0: one-off images, the tracker of the live stream is not touched."""

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Object store of the semantic map: detections in the map frame -> persistent objects with metadata.
-Pure Python + numpy (Python 3.8+), no ROS: go2_agx/semantic_map/semantic_map_node.py feeds it; tests/test_object_store.py
+"""Object store of the object semantic map: detections in the map frame -> persistent objects with metadata.
+Pure Python + numpy (Python 3.8+), no ROS: nodes/semantic_map_object_node.py feeds it; tests/test_object_store.py
 checks it.
 
 Adapted from go2-semantic-nav (https://github.com/yusufdxb/go2-semantic-nav, MIT License, Copyright (c) 2026 Yusuf

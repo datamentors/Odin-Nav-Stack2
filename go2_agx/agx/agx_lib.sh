@@ -75,18 +75,21 @@ agx_alive()  { agx_running && docker exec $AGX_CTR bash -c 'p=$(cat /run/odin/$1
 agx_wanted() { agx_running && docker exec $AGX_CTR test -f /run/odin/$1.on; }
 agx_age()    { docker exec $AGX_CTR bash -c 'echo $(( $(date +%s) - $(stat -c %Y /run/odin/$1.pid 2>/dev/null || date +%s) ))' _ "$1"; }
 
-# ---- optional third container "odin-gpu": the GPU model services (YOLOv5l TensorRT/PyTorch on :8750, Florence-2 on :8740) ----
+# ---- optional third container "odin-gpu": the GPU model services (services/, florence_service.py; ports below) ----
 # Used when the image odin-gpu:go2 exists on this machine (Go2: docker build -f docker/Dockerfile.gpu); otherwise the services
 # run on the host as before (AGX Orin: venv in ~/odin-perception). Force with GPU_MODE=container|host.
 # The container has its own CUDA / cuDNN / TensorRT (JetPack image) and, when the image has the label odin.perception=baked,
 # the venv + Odin-perception + Florence-2 model (/opt/odin-perception); the YOLO weights/engine and the service scripts are
-# mounted from the host at the same paths (an older image without the label also gets ~/odin-perception mounted). Host network: 127.0.0.1:8750 / :8740 do not change.
-# Processes inside (names yolosvc, florence): /run/odin-gpu/NAME.pid + NAME.on; logs on the host: $D/logs/gpu/NAME.log
+# mounted from the host at the same paths (an older image without the label also gets ~/odin-perception mounted). Host network.
+# Processes inside (names yolosvc, embedsvc, florence): /run/odin-gpu/NAME.pid + NAME.on; logs on the host: $D/logs/gpu/NAME.log
 GPU_CTR=${GPU_CTR:-odin-gpu}
 GPU_IMAGE=${GPU_IMAGE:-odin-gpu:go2}
 GPU_LOGS=$D/logs/gpu
-DET_PORT=8750   # the GPU detector service (detector/detector_service.py, process yolosvc)
-# SEMANTIC_MAP (detector.env): which semantic maps run. semantic_map_has VALUE object|embedding
+# The services' ports (the same table as perception_core/service.py PORTS)
+DET_PORT=8750     # services/detector_service.py, process yolosvc
+EMBED_PORT=8760   # services/semantic_map_embed_service.py, process embedsvc
+# SEMANTIC_MAP (network.env): which semantic maps run (go2/ons2_start.sh checks the same values on the Go2).
+# semantic_map_has VALUE object|embedding
 semantic_map_valid() { case "$1" in object+embedding|object|embedding|none) return 0 ;; *) return 1 ;; esac; }
 semantic_map_has() { case "+$1+" in *"+$2+"*) return 0 ;; *) return 1 ;; esac; }
 gpu_in_container() {
@@ -127,3 +130,22 @@ gpu_stop_proc() {
       kill -KILL -- -$p 2>/dev/null; rm -f /run/odin-gpu/$1.pid; exit 0' _ "$1"
 }
 gpu_alive() { gpu_running && docker exec $GPU_CTR bash -c 'p=$(cat /run/odin-gpu/$1.pid 2>/dev/null); [ -n "$p" ] && kill -0 -- -$p 2>/dev/null' _ "$1"; }
+
+# ---- one pattern for a GPU service + its ROS node (start_yolo_gpu_agx.sh, start_semantic_map_embed_agx.sh) ----
+# gpu_start_service NAME PORT "python -m args" [PYTHONPATH extra]: (re)starts services/<module> in odin-gpu from
+# ~/odin_test and waits up to 120 s for its /health (models load first).
+gpu_start_service() {
+  local log; log=$(gpu_log $1)
+  gpu_ensure || { echo "Container $GPU_CTR failed to start"; return 1; }
+  gpu_start $1 "cd $D && PYTHONPATH=$D${4:+:$4} exec $(gpu_perc)/.venv/bin/python -m $3" || { echo "$1 failed: tail $log"; return 1; }
+  for _ in $(seq 1 120); do sleep 1; curl -sf -m 2 http://127.0.0.1:$2/health >/dev/null && { echo "OK: $(grep -m1 listening $log)  [container $GPU_CTR]"; return 0; }; gpu_alive $1 || break; done
+  echo "$1 failed: tail $log"; tail -8 $log; return 1
+}
+# agx_start_node NAME nodes/<file>.py "args": copies the node and perception_core into odin-agx, starts it and waits
+# up to 30 s for its "initialized with" log line.
+agx_start_node() {
+  agx_cp $D/nodes/$2 /$2 && agx_cp $D/perception_core/. /perception_core || return 1
+  agx_start $1 "python3 /$2 $3"
+  for _ in $(seq 1 30); do sleep 1; grep -q "initialized with" $(agx_log $1) 2>/dev/null && return 0; done
+  echo "$1 node not ready: tail $(agx_log $1)"; tail -8 $(agx_log $1) 2>&1; return 1
+}

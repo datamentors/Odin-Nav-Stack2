@@ -10,9 +10,9 @@
 #                   on the AGX); here only tf_relay + object_query + our yolo_cmd_bridge. Recommended (16 Nov).
 # --with-cloud : OUR cloud_publisher in tmux window "cloud" (JSON for the cloud side on /cloud_gateway/{telemetry,status,events}; starts the
 #                ROS 1 -> ROS 2 bridge odin-bridge if it is not running). The cloud side itself is in ardia-robotics. No motion command.
-# SEMANTIC_MAP (network.env) object or object+embedding: OUR object map in tmux window "semmap" (go2_agx/semantic_map:
-#                objects seen by the GPU detector / Florence-2, kept in the map frame; /semantic_map/objects,
-#                /semantic_map/markers). Needs --with-yolo-agx data. (The dense "embedding" map runs on the AGX.)
+# SEMANTIC_MAP (network.env) object or object+embedding: OUR object map in tmux window "semmap" (agx/nodes/semantic_map_object_node.py:
+#                objects seen by the GPU detector / Florence-2, kept in the map frame; /map/semantic/object/objects,
+#                /map/semantic/object/markers). Needs --with-yolo-agx data. (The dense "embedding" map runs on the AGX.)
 CONF="${GO2_AGX_CONF:-$HOME/.config/go2_agx/network.env}"; [ -f "$CONF" ] && . "$CONF"   # see go2_agx/network.env.example
 : "${GO2_IP:?set GO2_IP (Go2 wired address, runs the ROS master) in $CONF}"
 case "${SEMANTIC_MAP:=none}" in object|object+embedding) SEMMAP=1 ;; embedding|none) SEMMAP=0 ;;

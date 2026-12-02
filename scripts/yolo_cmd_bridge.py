@@ -9,7 +9,7 @@
 #                    track of a class, or nothing (/perception/target/select)
 #     where the red suitcase | go to the red suitcase
 #                 -> the semantic map's objects matching a text, by class and by OpenCLIP appearance
-#                    (/semantic_map/query); "go to" walks to the best one as "go N" does (also out of view)
+#                    (/map/semantic/object/query); "go to" walks to the best one as "go N" does (also out of view)
 #     list | classes | chair | move to the front of the chair ...  -> typed into THEIR object_query_node (tmux "yolo")
 #     go N        -> walk to object #N of the last "list" (stops STANDOFF_GO m in front of it, facing it)
 #     follow N    -> follow object #N (e.g. a person) with THEIR mission_manager dynamic mode. With the GPU detector
@@ -44,7 +44,7 @@ from std_srvs.srv import SetBool, Trigger
 from geometry_msgs.msg import PoseStamped, Twist
 from vision_msgs.msg import Detection3DArray
 from visualization_msgs.msg import Marker, MarkerArray
-from perception_core import perception as P   # OUR follow/track helpers, go2_agx/agx (PYTHONPATH: ons2_go2_agx.sh)
+from perception_core import geometry as G, perception as P   # OUR helpers, go2_agx/agx (PYTHONPATH: ons2_go2_agx.sh)
 
 SESSION_WIN = "ons2_go2:yolo"
 CAMERA_FRAME = "camera_link"          # their tf_relay_node: odin1_base_link -> lidar_link -> camera_link
@@ -107,12 +107,11 @@ def robot_xy(tfb):
 def robot_pose(tfb):
     t = tfb.lookup_transform("map", "base_link", rospy.Time(0), rospy.Duration(0.5)).transform
     q = t.rotation
-    yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
-    return t.translation.x, t.translation.y, yaw
+    return t.translation.x, t.translation.y, G.yaw_of_quat(q.x, q.y, q.z, q.w)
 
 
 def to_map(tfb, frame, x, y, z, stamp=None):
-    """camera point -> map (manual quaternion rotation; avoids tf2_geometry_msgs/PyKDL on Python 3.10).
+    """camera point -> map x, y (geometry.point_to_map: no tf2_geometry_msgs/PyKDL needed).
     stamp: use the TF of that moment (Florence photo, ~2 s old); falls back to the latest TF."""
     t = None
     if stamp:
@@ -122,15 +121,8 @@ def to_map(tfb, frame, x, y, z, stamp=None):
             t = None
     if t is None:
         t = tfb.lookup_transform("map", frame, rospy.Time(0), rospy.Duration(0.5)).transform
-    qx, qy, qz, qw = t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w
-    # v' = q * v * q^-1
-    ix = qw * x + qy * z - qz * y
-    iy = qw * y + qz * x - qx * z
-    iz = qw * z + qx * y - qy * x
-    iw = -qx * x - qy * y - qz * z
-    rx = ix * qw + iw * -qx + iy * -qz - iz * -qy
-    ry = iy * qw + iw * -qy + iz * -qx - ix * -qz
-    return rx + t.translation.x, ry + t.translation.y
+    tr, q = t.translation, t.rotation
+    return G.point_to_map((tr.x, tr.y, tr.z), (q.x, q.y, q.z, q.w), x, y, z)[:2]
 
 
 def objects(tfb, only=None, max_age=None):
@@ -305,9 +297,9 @@ def main():
     rospy.Subscriber("/perception/objects", String, lambda m: perception.update(last=json.loads(m.data), t=time.time()),
                      queue_size=1)
     select_pub = rospy.Publisher("/perception/target/select", String, queue_size=1)
-    map_query_pub = rospy.Publisher("/semantic_map/query", String, queue_size=1)
+    map_query_pub = rospy.Publisher("/map/semantic/object/query", String, queue_size=1)
     map_answers = []
-    rospy.Subscriber("/semantic_map/query/result", String, lambda m: map_answers.append(json.loads(m.data)), queue_size=5)
+    rospy.Subscriber("/map/semantic/object/query/result", String, lambda m: map_answers.append(json.loads(m.data)), queue_size=5)
 
     def map_query(text, timeout=5.0):
         """The semantic map's answer to a text query ({"text", "by", "matches"}), or None (semantic map not running)."""
@@ -682,7 +674,7 @@ def main():
                 text = mq.group(2).strip()
                 ans = map_query(text)
                 if ans is None:
-                    say("> %s\nNo answer from the semantic map (SEMANTIC_MAP=object in network.env)." % cmd); return
+                    say("> %s\nNo answer from the object semantic map (SEMANTIC_MAP=object in network.env)." % cmd); return
                 rx, ry = robot_xy(tfb)
                 rows = ["  #%-3d %-14s score %.2f  %5.1f m away  (map %.1f, %.1f)"
                         % (m["id"], m["label"], m["score"], math.hypot(m["position"][0] - rx, m["position"][1] - ry),

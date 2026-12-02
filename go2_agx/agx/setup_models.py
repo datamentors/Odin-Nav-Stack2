@@ -2,9 +2,9 @@
 """Downloads and prepares every model of the perception stack, once, into the folders the services load them from.
 Run it with the GPU services' Python (it uses torch, TensorRT and the detector's packages), the robot idle:
 
-    AGX:    docker exec -e HOME=$HOME -e PYTHONPATH=$HOME/odin_test:$HOME/odin_test/detector:$HOME/odin_test/RayFronts \
+    AGX:    docker exec -e HOME=$HOME -e PYTHONPATH=$HOME/odin_test:$HOME/odin_test/RayFronts \
               odin-gpu bash -c '$(ls -d /opt/odin-perception ~/odin-perception 2>/dev/null | head -1)/.venv/bin/python ~/odin_test/setup_models.py'
-    laptop: PYTHONPATH=go2_agx/agx:go2_agx/agx/detector:go2_agx/third_party/RayFronts <the detector venv>/bin/python go2_agx/agx/setup_models.py
+    laptop: PYTHONPATH=go2_agx/agx:go2_agx/third_party/RayFronts <the detector venv>/bin/python go2_agx/agx/setup_models.py
 
 Each model has its own function (download + prepare); main() runs them all: comment out the ones not needed. A file
 already there is kept (delete it to fetch / build it again). TensorRT engines only load with the TensorRT that built
@@ -32,11 +32,11 @@ import sys
 import tempfile
 import urllib.request
 
-from detectors import MODELS, WEIGHTS
+from models.detectors import MODELS, WEIGHTS
 
 HOME = os.path.expanduser("~")
 AGX = os.path.dirname(os.path.abspath(__file__))           # ~/odin_test on the robot, go2_agx/agx in the repository
-os.environ["HF_HUB_OFFLINE"] = "0"                         # this script downloads (dense_map.py defaults to offline)
+os.environ["HF_HUB_OFFLINE"] = "0"                         # this script downloads (models/dense_encoder.py defaults to offline)
 
 YOLOV5_PT = os.path.join(HOME, "odin_test/yolo/ros_ws/src/yolo_ros/scripts/models/yolov5l.pt")   # yolo_trt/export_onnx.py
 FLORENCE_DIR = os.path.join(os.environ.get("ODIN_PERCEPTION") or os.path.join(HOME, "odin-perception"),
@@ -164,7 +164,7 @@ def sam2():
 
 def openclip():
     """OpenCLIP ViT-B/32 LAION-2B weights (embedder.py)."""
-    from embedder import WEIGHTS as CLIP
+    from models.embedder import WEIGHTS as CLIP
     hf_file("laion/CLIP-ViT-B-32-laion2B-s34B-b79K", "open_clip_pytorch_model.bin", CLIP)
 
 
@@ -180,9 +180,9 @@ def florence2():
 
 def radio():
     """RADIO v2.5-B + its SigLIP adaptor and text tower: loaded once (torch hub + Hugging Face) into the dense map's
-    cache (dense_map.DENSE_MAP_CACHE), where the service loads them from, offline. In its own process: dense_map.py
+    cache (models.dense_encoder.DENSE_MAP_CACHE), where the service loads them from, offline. In its own process: it
     points torch hub and Hugging Face there before they are imported."""
-    load = ("import dense_map, torch\n"
+    load = ("from models import dense_encoder as dense_map\nimport torch\n"
             "torch.hub.list('NVlabs/RADIO', trust_repo=True)   # fetches its code and trusts it (no prompt later)\n"
             "dense_map.load_encoder('cpu')\n"
             "print('  -> ' + dense_map.DENSE_MAP_CACHE)")

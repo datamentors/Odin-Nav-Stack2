@@ -53,3 +53,21 @@ def test_size_has_the_box_width_height_and_a_depth_from_the_points_behind_the_fr
     assert abs(z - 2.0) < 1e-6
     assert abs(w - 400 * 2.0 / 700) < 1e-6 and abs(h - 500 * 2.0 / 700) < 1e-6
     assert abs(d - 0.4) < 0.02                                       # twice the 0.2 m seen behind the front; not the wall
+
+
+def test_pose_matrix_and_point_to_map_agree():
+    t, r = (1.0, 2.0, 0.5), (-0.5, 0.5, -0.5, 0.5)
+    p = G.pose_matrix(t, r) @ [0.0, -0.3, 2.0, 1.0]
+    assert np.allclose(p[:3], G.point_to_map(t, r, 0.0, -0.3, 2.0), atol=1e-9)
+
+
+def test_sparse_lidar_depth_keeps_the_nearest_return_of_each_block():
+    d = np.zeros((4, 4), np.float32)
+    d[0, 0], d[1, 1], d[3, 3], d[2, 0] = 3.0, 2.0, np.inf, 30.0   # 30 m: past the range limit
+    r = G.reduce_depth(d, 2, max_depth=8.0)
+    assert r[0, 0] == 2.0 and np.isnan(r[0, 1]) and np.isnan(r[1, 0]) and np.isnan(r[1, 1])
+
+
+def test_halving_an_image_halves_its_focal_length_and_keeps_pixel_centres():
+    k = G.scale_intrinsics({"fx": 100.0, "fy": 80.0, "cx": 9.5, "cy": 4.5, "skew": 0.0}, 0.5, 0.5)
+    assert (k["fx"], k["fy"], k["cx"], k["cy"]) == (50.0, 40.0, 4.5, 2.0)

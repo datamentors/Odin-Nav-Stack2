@@ -55,6 +55,9 @@ rsync -a --backup --suffix=".bak_$ts" --exclude detbench --exclude tests --exclu
 rsync -a --backup --suffix=".bak_$ts" "$REPO/go2_agx/agx/yolo_gpu/" ~/odin_test/yolo_gpu/ && echo "  ~/odin_test/yolo_gpu/"
 rsync -a --backup --suffix=".bak_$ts" "$REPO/go2_agx/agx/yolo_trt/" ~/odin_test/yolo_trt/ && echo "  ~/odin_test/yolo_trt/"
 rsync -a --exclude .git "$REPO/yolov5/" ~/odin_test/yolo_gpu/yolov5/ && echo "  ~/odin_test/yolo_gpu/yolov5/ (the YOLOv5 code)"
+# the layout before models/ services/ nodes/ (rsync keeps old files): removed so nothing starts a stale copy
+rm -rf ~/odin_test/detector ~/odin_test/dense_map
+rm -f ~/odin_test/start_yolo_gpu_agx.sh ~/odin_test/stop_yolo_gpu_agx.sh ~/odin_test/start_dense_map_agx.sh ~/odin_test/stop_dense_map_agx.sh
 rsync -a --exclude .git "$REPO/go2_agx/third_party/RayFronts/" ~/odin_test/RayFronts/ && echo "  ~/odin_test/RayFronts/ (the dense map's RayFronts code)"
 if [ -f ~/odin_test/control_command_agx.yaml ]; then echo "  kept the existing ~/odin_test/control_command_agx.yaml (it names the relocalization map)"
 else
@@ -68,7 +71,7 @@ rsync -a --backup --suffix=".bak_$ts" --include 'ons2_*.sh' --include remote_mon
 rsync -a --backup --suffix=".bak_$ts" --include start_odin_remote.sh --include stop_odin_remote.sh --include start_bridge.sh --include stop_bridge.sh \
   --include fastdds_udp.xml --exclude '*' "$REPO/go2_agx/go2/" ~/odin_nav_stack/drv0144/ && echo "  ~/odin_nav_stack/drv0144/"
 [ -f ~/.config/go2_agx/detector.env ] || { cp "$REPO/go2_agx/detector.env.example" ~/.config/go2_agx/detector.env && echo "  created ~/.config/go2_agx/detector.env (YOLOv5l, no tracker)"; }
-chmod +x ~/odin_test/*.sh ~/odin_test/detector/*.py ~/odin_test/yolo_trt/*.sh ~/ons2_docker/*.sh ~/odin_nav_stack/drv0144/*.sh 2>/dev/null
+chmod +x ~/odin_test/*.sh ~/odin_test/*.py ~/odin_test/services/*.py ~/odin_test/nodes/*.py ~/odin_test/yolo_trt/*.sh ~/ons2_docker/*.sh ~/odin_nav_stack/drv0144/*.sh 2>/dev/null
 
 echo "== YOLO weights"
 ~/odin_test/yolo_trt/get_weights.sh || echo "  yolov5l weights failed (retry: ~/odin_test/yolo_trt/get_weights.sh)"
@@ -95,5 +98,5 @@ echo; echo "== done. Still to do by hand:"
 [ -f ~/odin_test/models/dense_map/torch/hub/checkpoints/radio-v2.5-b_half.pth.tar ] || echo "  - all models at once (detectors, trackers, embeddings, Florence-2, dense map; licenses inside): ~/odin_test/setup_models.py (how to run it: its header)"
 [ -f ~/odin_test/yolo_trt/yolov5l_fp16.engine ] || echo "  - TensorRT engine (needed for DETECTOR=yolov5, the default): ./go2_agx/install.sh --engine   (or ~/odin_test/yolo_trt/build_engine.sh)"
 [ -f ~/ons2/ros_ws/devel/setup.bash ] || echo "  - ONS2 workspace: ./go2_agx/install.sh --ons2"
-[ -d ~/odin_test/models ] || echo "  - the other detector / tracker models in ~/odin_test/models (list: go2_agx/agx/detector/README.md)"
+[ -d ~/odin_test/models ] || echo "  - the other detector / tracker models in ~/odin_test/models (list: go2_agx/agx/docs/DETECTOR.md)"
 echo "  - then start: see go2_agx/README.md, or GO2_SSH=local ./go2_agx/test_stack.sh all"

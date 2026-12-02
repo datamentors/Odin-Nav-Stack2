@@ -7,7 +7,7 @@
 #                      and the YOLO / Florence-2 nodes when the GPU environment exists). No AGX Orin, no cable.
 #   two                the AGX Orin runs odin-agx, the Go2 runs ons2-go2 (the Ethernet cable between them).
 # YOLO (YOLO_MODE=auto|gpu|cpu):
-#   gpu  GPU detector (detector/: YOLOv5l TensorRT by default, or what ~/.config/go2_agx/detector.env selects) + Florence-2
+#   gpu  GPU detector (agx/services, agx/models: YOLOv5l TensorRT by default, or what ~/.config/go2_agx/detector.env selects) + Florence-2
 #        (needs the odin-gpu image and the model files / engine)
 #   cpu  ONS2's own YOLOv5s on the CPU (ons2_start.sh --with-yolo), no Florence-2
 #   auto = gpu when the GPU environment exists on the machine that runs odin-agx, else cpu

@@ -2,7 +2,7 @@
 
 A selectable per-frame detector and tracker for the Go2 + Odin1 stack, with Florence-2 next to it as the on-demand
 search. The YOLO panel commands (`list`, `go N`, `follow N`, `find`, `track`, `where`, `go to`) are in
-`go2_agx/README.md` §3; the service's HTTP API is in the header of `detector_service.py`.
+`go2_agx/README.md` §3; the service's HTTP API is in the header of `services/detector_service.py`.
 
 ## 1. How the pieces fit
 
@@ -22,7 +22,7 @@ camera ─► per-frame DETECTOR (yolov5 | rfdetr | yoloe) ─► TRACKER (none 
 - **Target:** the one tracked object to follow, picked with a box, a class name or a track ID. Picked with a class, it
   is re-acquired by the service after a loss (§3).
 - **Appearance:** for every tracked object, once (the first frame of its track), an OpenCLIP embedding, its image and
-  its mask, for the semantic map (`go2_agx/semantic_map/README.md`). Within a track the tracker already says it is the
+  its mask, for the semantic map (`go2_agx/agx/docs/SEMANTIC_MAP_OBJECT.md`). Within a track the tracker already says it is the
   same object. With `TRACKER=none` there are none; with `sam2`, only for the followed object.
 
 ## 2. Launching
@@ -80,7 +80,7 @@ CAPTIONER=florence       # none | florence: a description of each semantic-map o
 | `sam2` | SAM 2.1 tiny with its video memory, at 512 px: follows one object given by a box or a class name, with a mask | `~/odin_test/models/sam2.1_hiera_tiny.pt` |
 
 Always loaded: OpenCLIP ViT-B/32 (LAION-2B), `~/odin_test/models/open_clip_vit_b_32_laion2b.bin`. A better embedder
-at about the same cost is SigLIP 2 ViT-B/32 (follow-up 7 in `go2_agx/semantic_map/README.md`: an `EMBEDDER` choice,
+at about the same cost is SigLIP 2 ViT-B/32 (follow-up 7 in `go2_agx/agx/docs/SEMANTIC_MAP_OBJECT.md`: an `EMBEDDER` choice,
 with the semantic map's thresholds measured again for it).
 
 | `CAPTIONER` | What |
@@ -158,17 +158,22 @@ the debug image, because ROS 1 `vision_msgs` has no field for them.
 - Licences: YOLOv5, Ultralytics (YOLOE) and BoxMOT (BoT-SORT) are AGPL-3.0; RF-DETR and SAM 2 are Apache-2.0;
   OpenCLIP is MIT.
 
-## 7. Files here
+## 7. Files
+
+The same layout for every GPU feature (the detector here, the embedding semantic map in `SEMANTIC_MAP_EMBED.md`): the
+models in `models/`, one HTTP service in `services/`, one ROS node in `nodes/`, the ROS-free logic in `perception_core/`,
+one start / stop script pair. Paths from `go2_agx/agx/` (= `~/odin_test/` on the robot):
 
 | File | What |
 |---|---|
-| `detector_service.py` | GPU service (Python 3.10, CUDA): HTTP API `/detect`, `/target`, `/classes`, `/embed_text`, `/caption`, `/info`, `/health`, plus the older `/names` and `/infer` (dev's ROS 2 `yolo_detector` uses them) |
-| `detectors.py` | YOLOv5, RF-DETR, YOLOE behind one interface (model files) |
-| `trackers.py` | IoU, BoT-SORT, SAM 2 behind one interface |
-| `embedder.py` | OpenCLIP embeddings of object images and texts |
-| `captioners.py` | captioners behind one interface: `none`, `florence` (the Florence-2 service's `/caption`) |
-| `detector_node.py` | ROS 1 node (Python 3.8, no torch): only messages; the per-frame work (box → 3D, masks, crops, debug image) is in `../perception_core/` |
-| `../setup_models.py` | downloads and prepares every model (weights, ONNX, TensorRT engines, the dense map's cache) with its license and link; one function per model, all by default |
-| `http_service.py` | the HTTP side shared by the GPU services (JSON handler, model thread, server) |
-| `dense_map.py`, `dense_map_service.py`, `dense_map_node.py` | the dense semantic map (RayFronts): adapter, GPU service (:8760), ROS 1 node on `/map/semantic/*`; see `DENSE_MAP.md` |
-| `tests/` | offline tests, no GPU or ROS (a scripted fake detector, a fake encoder for the dense map): `PYTHONPATH=go2_agx/agx:go2_agx/agx/detector:go2_agx/third_party/RayFronts python3 -m pytest go2_agx/agx` (also runs `perception_core/tests`) |
+| `services/detector_service.py` | GPU service (Python 3.10, CUDA): HTTP API `/detect`, `/target`, `/classes`, `/embed_text`, `/caption`, `/info`, `/health`, plus the older `/names` and `/infer` (dev's ROS 2 `yolo_detector` uses them) |
+| `services/http_service.py` | the HTTP side shared by the GPU services (route table, errors, model thread) |
+| `models/detectors.py` | YOLOv5, RF-DETR, YOLOE behind one interface (model files) |
+| `models/trackers.py` | IoU, BoT-SORT, SAM 2 behind one interface |
+| `models/embedder.py` | OpenCLIP embeddings of object images and texts |
+| `models/captioners.py` | captioners behind one interface: `none`, `florence` (the Florence-2 service's `/caption`) |
+| `nodes/detector_node.py` | ROS 1 node (Python 3.8, no torch): only messages; the per-frame work (box → 3D, masks, crops, debug image) is in `perception_core/` |
+| `perception_core/service.py` | the nodes' client of the GPU services and their ports |
+| `start_yolo_gpu_agx.sh`, `stop_yolo_gpu_agx.sh` | start / stop the service (process `yolosvc`) and the node (process `yolo`) |
+| `setup_models.py` | downloads and prepares every model (weights, ONNX, TensorRT engines, the embedding map's cache) with its license and link; one function per model, all by default |
+| `models/tests/`, `services/tests/` | offline tests, no GPU or ROS (a scripted fake detector, a fake encoder for the embedding map): `PYTHONPATH=go2_agx/agx:go2_agx/third_party/RayFronts python3 -m pytest go2_agx/agx` (also runs `perception_core/tests`) |

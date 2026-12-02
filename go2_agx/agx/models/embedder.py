@@ -7,7 +7,7 @@ import os
 
 import numpy as np
 
-from detectors import MODELS
+from models.detectors import MODELS
 
 WEIGHTS = os.path.join(MODELS, "open_clip_vit_b_32_laion2b.bin")
 PAD = 0.1   # crop margin around the box (share of its size): a little context helps CLIP

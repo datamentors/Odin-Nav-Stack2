@@ -28,7 +28,7 @@ import os
 import cv2
 import numpy as np
 
-from detectors import IMAGENET_MEAN, IMAGENET_STD, MODELS
+from models.detectors import IMAGENET_MEAN, IMAGENET_STD, MODELS
 
 
 def iou_matrix(a, b):

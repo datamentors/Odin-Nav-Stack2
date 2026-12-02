@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""ROS 1 side of the GPU detector (process "yolo" in the container odin-agx, node /yolo_detector). Python 3.8, no torch.
-Topics, models and launch: README.md next to this file.
+"""ROS 1 side of the GPU detector (process "yolo" in the container odin-agx, node /yolo_detector). Python 3.8, no
+torch. Topics, models and launch: docs/DETECTOR.md.
 
 Per camera frame (only the newest; older ones are dropped while the model runs): image -> downsampled for the models
 -> POST /detect (detector_service.py) -> boxes and masks back to full resolution -> 3D from the lidar depth image closest
@@ -11,9 +11,10 @@ geometry.py; start_yolo_gpu_agx.sh copies it next to this file in odin-agx); thi
   {"stamp", "frame_id", "image_size": [w, h], "detector", "tracker", "target": {"id", "visible"} | null,
    "objects": [{"name", "cls", "score", "box": [x1, y1, x2, y2] (px), "track_id" | null, "target",
                 "source": "detector" | "sam2", "mask_index" | null, "xyz": [x, y, z] (m, camera frame) | null,
-                "size": [width, height, depth] (m) | null, and the first time a track is seen "embedding" (OpenCLIP,
-                512 float16 base64), "crop" (the object's image with a 10 % border, <= 256 px, JPEG base64) and, when the
-                model gives one (YOLOE, SAM 2), "mask" (its instance mask over the crop, PNG 0 / 255 base64)}]}
+                "size": [width, height, depth] (m) | null, "depth_points" (lidar points on its box), and the first
+                time a track is seen "embedding" (OpenCLIP, 512 float16 base64), "crop" (the object's image with a 10 %
+                border, <= 256 px, JPEG base64), its "sharpness" and, when the model gives one (YOLOE, SAM 2), "mask"
+                (its instance mask over the crop, PNG 0 / 255 base64)}]}
 Text embeddings for the semantic map's queries: /perception/embed_text (String: a text) -> /perception/text_embedding
 (String JSON {"text", "embedding"}), from the service's /embed_text. Object captions for the semantic map:
 /perception/caption_request (String JSON {"id", "crop": JPEG base64}) -> /perception/caption (String JSON {"id",
@@ -41,18 +42,15 @@ from vision_msgs.msg import (Detection2D, Detection2DArray, Detection3D, Detecti
 from perception_core import geometry as G, perception as P
 from perception_core.service import Service
 
-SERVICE_URL = "http://127.0.0.1:8750"           # detector_service.py
-RGB_TOPIC, DEPTH_TOPIC = "/odin1/image/undistorted", "/odin1/depth_img_competetion"
-CAMERA_FRAME, CALIB_FILE = "camera_link", "/calib.yaml"   # the Odin1 driver's calibration in odin-agx
 
 
 class DetectorNode:
     def __init__(self):
-        self.svc = Service(SERVICE_URL)
+        self.svc = Service("detector")
         self.conf, self.scale_percent = 0.25, 0.0
         self.bridge = CvBridge()
         try:
-            self.K = G.load_intrinsics(CALIB_FILE)
+            self.K = G.load_intrinsics()
         except Exception as e:
             self.K = None
             rospy.logwarn("[detector] calib.yaml not read (%s): no 3D positions" % e)
@@ -87,9 +85,9 @@ class DetectorNode:
 
         self.depth = collections.deque(maxlen=5)    # (stamp s, msg): the lidar depth images of the last ~0.5 s
         self._latest, self._lock, self._event = None, threading.Lock(), threading.Event()
-        rospy.Subscriber(RGB_TOPIC, Image, self._on_image, queue_size=1, buff_size=2 ** 24)
+        rospy.Subscriber(G.RGB_TOPIC, Image, self._on_image, queue_size=1, buff_size=2 ** 24)
         if self.K is not None:   # without intrinsics there is no 3D: skip the 8 MB depth messages
-            rospy.Subscriber(DEPTH_TOPIC, Image,
+            rospy.Subscriber(G.DEPTH_TOPIC, Image,
                              lambda m: self.depth.append((m.header.stamp.to_sec(), m)), queue_size=2, buff_size=2 ** 25)
         rospy.Subscriber("/yolo/set_conf", Float32, self._on_conf)
         rospy.Subscriber("/perception/set_scale", Float32, self._on_scale)
@@ -217,7 +215,7 @@ class DetectorNode:
             return
         if res.get("names_version", 0) != self.info.get("names_version", 0):
             self._refresh_names()   # classes changed (a query from another client)
-        frame_id = msg.header.frame_id or CAMERA_FRAME
+        frame_id = msg.header.frame_id or G.CAMERA_FRAME
         # the depth image is decoded only when there is something to place
         depth, units = self._depth_at(stamp, (H, W)) if res["objects"] and self.K is not None else (None, 1.0)
         objs = P.place(res["objects"], s, depth, self.K, self.ignore, units=units)

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """GPU detector service: a light per-frame detector + an optional tracker, behind one HTTP API on 127.0.0.1.
-Runs in the Odin-perception venv (Python 3.10, CUDA) in the container odin-gpu; the ROS side (detector_node.py,
-Python 3.8, container odin-agx) sends it frames. Started by start_yolo_gpu_agx.sh (process yolosvc):
+Runs in the Odin-perception venv (Python 3.10, CUDA) in the container odin-gpu; the ROS side (nodes/detector_node.py,
+Python 3.8, container odin-agx) sends it frames. Started by start_yolo_gpu_agx.sh (process yolosvc), from ~/odin_test:
 
-  detector_service.py [DETECTOR [TRACKER [CAPTIONER]]]
-    DETECTOR   yolov5 (default) | rfdetr | yoloe (open vocabulary) | none     see detectors.py (model files there)
-    TRACKER    none (default) | iou | botsort | botsort_reid | sam2          see trackers.py
-    CAPTIONER  none (default) | florence                                     see captioners.py
+  python -m services.detector_service [DETECTOR [TRACKER [CAPTIONER]]]
+    DETECTOR   yolov5 (default) | rfdetr | yoloe (open vocabulary) | none     see models/detectors.py (model files there)
+    TRACKER    none (default) | iou | botsort | botsort_reid | sam2          see models/trackers.py
+    CAPTIONER  none (default) | florence                                     see models/captioners.py
 
 API. Images are raw BGR uint8 bytes with the header X-Shape: "h,w"; boxes are [x1, y1, x2, y2] in pixels of the image sent.
   GET  /health   "ok <detector> | <tracker> | <ms> ms/img (<n> images)"
@@ -50,21 +50,19 @@ API. Images are raw BGR uint8 bytes with the header X-Shape: "h,w"; boxes are [x
 """
 import base64
 import collections
-import json
 import sys
 import time
-import urllib.parse
 
 import cv2
 import numpy as np
 
-from captioners import make_captioner
-from detectors import make_detector
-from embedder import Embedder
-from http_service import JsonHandler, on_model_thread, serve as serve_http
-from trackers import iou_matrix, make_tracker
+from models.captioners import make_captioner
+from models.detectors import make_detector
+from models.embedder import Embedder
+from perception_core.service import PORTS
+from services.http_service import on_model_thread, serve as serve_http
+from models.trackers import iou_matrix, make_tracker
 
-PORT = 8750
 HISTORY_SEC = 5.0       # recent frames kept to place a target box given with an older time stamp (e.g. Florence-2)
 # Following a target picked with a class: that class is detected down to FOCUS_CONF (the detectors score a suitcase or a
 # far chair well below the usual 0.25), and after REACQUIRE_FRAMES frames without the target the best detection of the
@@ -280,8 +278,6 @@ class Pipeline:
         return self._set(tid, "target = track %d (IoU %.2f, frame %.2f s from stamp)" % (tid, ious[k], dt))
 
 
-# All model work runs on ONE long-lived thread: Ultralytics (YOLOE) sets its predictor up again on every new thread
-# (~1 s), and the HTTP server answers each request on a new thread. CUDA state stays on one thread for the others too.
 def mask_crop(mask, box, pad=0.1):
     """An object's mask (bool, image size) over its box plus pad of its size on each side (the region of
     perception_core.perception.object_image) -> PNG 0 / 255, base64."""
@@ -298,59 +294,31 @@ def pack(vec):
     return base64.b64encode(np.asarray(vec, np.float16).tobytes()).decode()
 
 
-def serve(pipe, port):
-    class H(JsonHandler):
-        def _image(self):   # read straight into a writable buffer (trackers may write into the image): no extra copy
-            h, w = [int(v) for v in self.headers.get("X-Shape", "").split(",")]
-            buf = bytearray(int(self.headers.get("Content-Length", "0")))
-            view, got = memoryview(buf), 0
-            while got < len(buf):
-                n = self.rfile.readinto(view[got:])
-                if not n:
-                    raise ValueError("short image body")
-                got += n
-            return np.frombuffer(buf, np.uint8).reshape(h, w, 3)
+def caption(pipe, req):
+    try:
+        return {"caption": pipe.cap.caption(bytes(req.body))}
+    except Exception as e:   # e.g. the Florence-2 service is not running: the map retries later
+        return {"caption": None, "error": "%s: %s" % (type(e).__name__, e)}
 
-        def do_GET(self):
-            p = urllib.parse.urlparse(self.path).path
-            if p == "/health":
-                return self._send(200, pipe.health(), "text/plain")
-            if p == "/info":
-                return self._send(200, pipe.info())
-            if p == "/names":
-                return self._send(200, pipe.info()["names"])
-            self._send(404, {})
 
-        def do_POST(self):
-            u = urllib.parse.urlparse(self.path)
-            q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
-            try:
-                if u.path == "/detect":
-                    img = self._image()
-                    stamp = float(q["stamp"]) if q.get("stamp") else None
-                    return self._send(200, on_model_thread(pipe.detect, img, float(q.get("conf", 0.25)), stamp, q.get("track", "1") != "0",
-                                                       q.get("masks", "0") == "1", float(q.get("scale", 1.0)),
-                                                       q.get("embed", "0") == "1"))
-                if u.path == "/target":
-                    return self._send(200, on_model_thread(pipe.select, json.loads(self._body() or b"{}")))
-                if u.path == "/caption":
-                    try:
-                        return self._send(200, {"caption": pipe.cap.caption(self._body())})
-                    except Exception as e:   # e.g. the Florence-2 service is not running: the map retries later
-                        return self._send(200, {"caption": None, "error": "%s: %s" % (type(e).__name__, e)})
-                if u.path == "/embed_text":
-                    return self._send(200, on_model_thread(pipe.embed_text, json.loads(self._body() or b"{}")))
-                if u.path == "/classes":
-                    return self._send(200, on_model_thread(pipe.set_classes, json.loads(self._body() or b"{}")))
-                if u.path == "/infer":
-                    return self._send(200, on_model_thread(pipe.infer, self._image(), float(q.get("conf", 0.25))))
-                self._send(404, {})
-            except Exception as e:   # never kill the service on one bad request
-                self._send(500, {"error": "%s: %s" % (type(e).__name__, e)})
+def detect(pipe, req):
+    q = req.query
+    return on_model_thread(pipe.detect, req.image(), float(q.get("conf", 0.25)),
+                           float(q["stamp"]) if q.get("stamp") else None, q.get("track", "1") != "0",
+                           q.get("masks", "0") == "1", float(q.get("scale", 1.0)), q.get("embed", "0") == "1")
 
-    serve_http(H, port, "Detector service")
+
+def serve(pipe):
+    model = lambda fn: (lambda req: on_model_thread(fn, req.json()))   # noqa: E731  JSON in, model thread
+    serve_http("Detector service", PORTS["detector"],
+               get={"/health": lambda req: pipe.health(), "/info": lambda req: pipe.info(),
+                    "/names": lambda req: pipe.info()["names"]},
+               post={"/detect": lambda req: detect(pipe, req), "/target": model(pipe.select),
+                     "/caption": lambda req: caption(pipe, req), "/embed_text": model(pipe.embed_text),
+                     "/classes": model(pipe.set_classes),
+                     "/infer": lambda req: on_model_thread(pipe.infer, req.image(), float(req.query.get("conf", 0.25)))})
 
 
 if __name__ == "__main__":
     a = sys.argv[1:] + [None, None, None]
-    serve(on_model_thread(Pipeline, a[0] or "yolov5", a[1] or "none", a[2] or "none"), PORT)
+    serve(on_model_thread(Pipeline, a[0] or "yolov5", a[1] or "none", a[2] or "none"))

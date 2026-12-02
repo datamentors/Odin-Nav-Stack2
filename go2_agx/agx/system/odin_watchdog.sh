@@ -44,10 +44,10 @@ hub_reset() {
   for i in $(seq 1 10); do sleep 2; odin_present && break; done
   /usr/local/bin/odin_usb_tuning.sh >/dev/null 2>&1
 }
-COMP="depth:/pcd2depth_node:start_depth_agx.sh yolo:/yolo_detector:start_yolo_gpu_agx.sh relay:/florence_cmd_relay:start_perception_agx.sh capture:/inspection_capture:start_perception_agx.sh"
+COMP="depth:/pcd2depth_node:start_depth_agx.sh yolo:/yolo_detector:start_yolo_gpu_agx.sh embed:/semantic_map_embed:start_semantic_map_embed_agx.sh relay:/florence_cmd_relay:start_perception_agx.sh capture:/inspection_capture:start_perception_agx.sh"
 declare -A MISS LAST
 check_companions() {
-  pgrep -f "start_(depth|yolo_gpu|perception)_agx[.]sh|odin_autostart[.]sh" >/dev/null && return
+  pgrep -f "start_(depth|yolo_gpu|semantic_map_embed|perception)_agx[.]sh|odin_autostart[.]sh" >/dev/null && return
   local nodes c ctr node script cage why
   nodes=$(ros "timeout 6 rosnode list")
   [ -z "$nodes" ] && return                                   # master not answering: nothing to decide

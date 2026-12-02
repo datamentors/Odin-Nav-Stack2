@@ -104,9 +104,9 @@ if [[ "${ONS2_CLOUD:-0}" = "1" ]]; then
   ons2_log "w6 cloud_publisher (window cloud; needs the ROS 1 -> ROS 2 bridge odin-bridge for the cloud side)"
 fi
 if [[ "${ONS2_SEMMAP:-0}" = "1" ]]; then
-  # OUR: SEMANTIC_MAP object / object+embedding (network.env, read by ons2_start.sh) = semantic map MVP (go2_agx/semantic_map/README.md): /perception/objects -> objects in the map frame
-  ons2_start_window "${SESSION}" semmap "${ENV_PREFIX} && ${CORE_PATH} && python3 ${REPO_ROOT}/go2_agx/semantic_map/semantic_map_node.py _save_dir:='${SEMANTIC_MAP_DIR:-}' 2>&1 | tee ${LOG_DIR}/semantic_map.log"
-  ons2_log "w7 semantic_map (window semmap: /semantic_map/objects, /semantic_map/markers)"
+  # OUR: SEMANTIC_MAP object / object+embedding (network.env, read by ons2_start.sh) = object semantic map (go2_agx/agx/docs/SEMANTIC_MAP_OBJECT.md): /perception/objects -> objects in the map frame
+  ons2_start_window "${SESSION}" semmap "${ENV_PREFIX} && ${CORE_PATH} && python3 ${REPO_ROOT}/go2_agx/agx/nodes/semantic_map_object_node.py _save_dir:='${SEMANTIC_MAP_DIR:-}' 2>&1 | tee ${LOG_DIR}/semantic_map_object.log"
+  ons2_log "w7 semantic_map_object (window semmap: /map/semantic/object/objects, /map/semantic/object/markers)"
 fi
 ons2_start_window "${SESSION}" control "${ENV_PREFIX} && export PYTHONPATH=/opt/ros/noetic/lib/python3/dist-packages:\${PYTHONPATH:-} && /usr/bin/python3 ${REPO_ROOT}/ros_ws/scripts/test_nav_control_rospy.py --allow-motion"
 ons2_log "=================================================="

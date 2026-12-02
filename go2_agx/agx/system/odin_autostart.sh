@@ -41,6 +41,9 @@ start_companion() {   # $1 script  $2 label
 start_companion start_depth_agx.sh "depth"
 if docker image inspect odin-gpu:go2 >/dev/null 2>&1; then   # GPU environment: the detector runs only in odin-gpu
   start_companion start_yolo_gpu_agx.sh "GPU detector"
+  case "${SEMANTIC_MAP:-none}" in   # network.env: the embedding semantic map runs next to the detector
+    embedding|object+embedding) start_companion start_semantic_map_embed_agx.sh "embedding semantic map" ;;
+  esac
   start_companion start_perception_agx.sh "Florence-2"
 else
   log "no GPU image odin-gpu:go2: GPU detector and Florence-2 not started (use ons2_start.sh --with-yolo)"

@@ -1,32 +1,33 @@
-# Semantic map
+# Object semantic map
 
 Keeps every object the detectors see in the **map frame**, with its label, size, appearance, image and a
 description of it; answers
 text queries ("the white suitcase") and saves itself to disk. Not in it yet: relations ("the chair near the table") and
-loading a saved map (see [Next](#next)).
+loading a saved map (see [Next](#next)). Its sibling, the dense embedding map of everything the camera saw, is in
+`SEMANTIC_MAP_EMBED.md`; both use the topics `/map/semantic/<object|embed>/...` and the commands `save` / `clear`.
 
 ```
-GPU detector (AGX) ── /perception/objects ──┐                  ┌─► /semantic_map/objects        (JSON, latched, 1 Hz)
-Florence-2 relay   ── /florence/objects_3d ─┤                  ├─► /semantic_map/markers        (boxes for RViz / Foxglove)
-TF map <- camera (at the photo's time) ─────┼─► semantic_map ──┼─► /semantic_map/query/result   (JSON, best match first)
-/semantic_map/query  ("the white suitcase") ┤      node        └─► SEMANTIC_MAP_DIR/<run>/      (saved map)
-/semantic_map/command ("clear" | "save") ───┤
-/map (only for the saved top view) ─────────┘   text embeddings: /perception/embed_text -> /perception/text_embedding
+GPU detector (AGX) ── /perception/objects ─────────┐                         ┌─► /map/semantic/object/objects  (JSON, latched, 1 Hz)
+Florence-2 relay   ── /florence/objects_3d ────────┤                         ├─► /map/semantic/object/markers  (RViz / Foxglove)
+TF map <- camera (at the photo's time) ────────────┼─► semantic_map_object ──┼─► /map/semantic/object/query/result (best first)
+/map/semantic/object/query ("the white suitcase") ─┤          node           └─► SEMANTIC_MAP_DIR/<run>/  (saved map)
+/map/semantic/object/command ("save" | "clear") ───┤
+/map (only for the saved top view) ────────────────┘   text embeddings: /perception/embed_text -> /perception/text_embedding
 ```
 
 ## Files
 
-| File | What |
+| File (from `go2_agx/agx/`) | What |
 |---|---|
-| `semantic_map_node.py` | the ROS 1 node (Python 3.8, container `ons2-go2`): only messages, TF and files |
-| `../agx/perception_core/object_store.py` | the objects: matching, merging, expiry, queries |
-| `../agx/perception_core/geometry.py`, `perception.py` | camera → map; decoding the detector's embeddings |
-| `../agx/perception_core/debug_bev_image.py` | the top view of the saved map (`bev.png`) |
-| `../agx/perception_core/tests/` | offline tests: `PYTHONPATH=go2_agx/agx:go2_agx/agx/detector python3 -m pytest go2_agx/agx` |
+| `nodes/semantic_map_object_node.py` | the ROS 1 node (Python 3.8, container `ons2-go2` on the Go2): only messages, TF and files |
+| `perception_core/object_store.py` | the objects: matching, merging, expiry, queries |
+| `perception_core/geometry.py`, `perception.py` | camera → map; decoding the detector's embeddings |
+| `perception_core/debug_bev_image.py` | the top view of the saved map (`bev.png`) |
+| `perception_core/tests/` | offline tests: `PYTHONPATH=go2_agx/agx:go2_agx/third_party/RayFronts python3 -m pytest go2_agx/agx` |
 
 ## Run
 
-Set `SEMANTIC_MAP=object` (or `object+embedding`, with the dense map too) in `~/.config/go2_agx/network.env`, then
+Set `SEMANTIC_MAP=object` (or `object+embedding`, with the embedding map too) in `~/.config/go2_agx/network.env`, then
 on the Go2, with the GPU detector running on the AGX (`start_yolo_gpu_agx.sh`) and the lidar depth image
 (`start_depth_agx.sh`):
 
@@ -34,13 +35,13 @@ on the Go2, with the GPU detector running on the AGX (`start_yolo_gpu_agx.sh`) a
 ~/ons2_docker/ons2_start.sh --map=<map> --with-yolo-agx
 ```
 
-It runs in the tmux window `semmap` (log `~/ons2/logs/semantic_map.log`). In Foxglove or RViz, add
-`/semantic_map/markers` to the 3D panel on top of `/map`. By hand, inside `ons2-go2`:
+It runs in the tmux window `semmap` (log `~/ons2/logs/semantic_map_object.log`). In Foxglove or RViz, add
+`/map/semantic/object/markers` to the 3D panel on top of `/map`. By hand, inside `ons2-go2`:
 
 ```bash
-PYTHONPATH=~/ons2/go2_agx/agx python3 ~/ons2/go2_agx/semantic_map/semantic_map_node.py _classes:=suitcase _save_dir:=~/ons2/semantic_maps
-rostopic echo -n1 /semantic_map/objects/data | python3 -m json.tool
-rostopic pub -1 /semantic_map/command std_msgs/String "data: clear"    # or "save"
+PYTHONPATH=~/ons2/go2_agx/agx python3 ~/ons2/go2_agx/agx/nodes/semantic_map_object_node.py _classes:=suitcase _save_dir:=~/ons2/semantic_maps
+rostopic echo -n1 /map/semantic/object/objects/data | python3 -m json.tool
+rostopic pub -1 /map/semantic/object/command std_msgs/String "data: clear"    # or "save"
 ```
 
 **Use a tracker** (`TRACKER=botsort` or `iou` in `detector.env`). The detector computes an object's appearance
@@ -77,7 +78,7 @@ Every object of a `/perception/objects` frame with a 3D point, a score ≥ 0.4 a
 Florence-2 results go in the same way, with score 0.9 (Florence gives none). Times are message stamps everywhere, so a
 replayed bag behaves like the live robot.
 
-## `/semantic_map/objects`
+## `/map/semantic/object/objects`
 
 ```json
 {"stamp": 1764240000.1, "frame_id": "map", "map": "restaurant", "count": 2, "stored": 3,
@@ -112,12 +113,12 @@ replayed bag behaves like the live robot.
 
 ## Queries
 
-Send a text to `/semantic_map/query`; the answer comes on `/semantic_map/query/result`. The node gets the text's
+Send a text to `/map/semantic/object/query`; the answer comes on `/map/semantic/object/query/result`. The node gets the text's
 OpenCLIP embedding from the GPU detector (within 3 s, else it matches by class only):
 
 ```bash
-rostopic pub -1 /semantic_map/query std_msgs/String "data: 'the white suitcase'"
-rostopic echo -n1 /semantic_map/query/result/data | python3 -m json.tool
+rostopic pub -1 /map/semantic/object/query std_msgs/String "data: 'the white suitcase'"
+rostopic echo -n1 /map/semantic/object/query/result/data | python3 -m json.tool
 ```
 
 ```json
@@ -194,13 +195,13 @@ OpenCLIP similarity, no relations.
    objects a status (`present`, `moved`, `missing`) with the time of the change, so "where was the suitcase" and "what
    moved" can be answered.
 6. **Structured attributes and usefulness tags with a question-answering VLM.** Captions are free text. A small VLM
-   (SmolVLM, Moondream2, Qwen2.5-VL; another captioner in `go2_agx/agx/detector/captioners.py`, in its own venv)
+   (SmolVLM, Moondream2, Qwen2.5-VL; another captioner in `go2_agx/agx/models/captioners.py`, in its own venv)
    answering fixed questions about the object's image would add fields: colour, material, state (open / closed,
    on / off), and tags for the robot: movable, graspable, openable, hazard. Once per object, like the caption.
 7. **A better embedder: SigLIP 2 ViT-B/32** (Apache-2.0) instead of OpenCLIP ViT-B/32. Better text matching
    (published zero-shot ImageNet ~74 % vs ~66 %) and better at telling two objects of the same class apart, at about the
    same cost (64 image tokens at 256 px vs 49); OpenCLIP loads it, so mostly a model name in
-   `go2_agx/agx/detector/embedder.py` plus its local tokenizer files (the robot is offline). Best as an `EMBEDDER` choice
+   `go2_agx/agx/models/embedder.py` plus its local tokenizer files (the robot is offline). Best as an `EMBEDDER` choice
    (`none` | `clip` | `siglip2`, like `DETECTOR` / `TRACKER` / `CAPTIONER`), SigLIP 2 by default. Its similarity scores
    sit in a different range: the query thresholds (0.26 / 0.05 / +0.1) and the merge thresholds (0.85 / 0.6) must be
    measured again on our crops, per embedder (about half a day). DINOv2 ViT-S/14 separates instances better still

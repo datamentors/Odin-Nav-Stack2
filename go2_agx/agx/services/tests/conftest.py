@@ -39,7 +39,7 @@ class FakeEmbedder:
 def make_pipeline(monkeypatch):
     """make_pipeline(tracker, detector="fake") -> a detector service Pipeline without GPU models: the fake detector
     (.fake, its frames) or the real "none", and the fake embedder."""
-    import detector_service
+    from services import detector_service
 
     def make(tracker, detector="fake"):
         fake = FakeDetector()

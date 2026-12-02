@@ -1,5 +1,5 @@
 """Per-frame work of the GPU detector's ROS node, no ROS (Python 3.8+, numpy, OpenCV): the detector service's answer
-(go2_agx/agx/detector/detector_service.py, POST /detect) -> objects at full resolution with a 3D point, the mask label
+(go2_agx/agx/services/detector_service.py, POST /detect) -> objects at full resolution with a 3D point, the mask label
 image and the debug overlay; and, for 'follow N' / 'track N' in scripts/yolo_cmd_bridge.py, which object to hand to
 the tracker and where its target is.
 
