@@ -9,9 +9,11 @@
 #                            first (bottom of the image), left to right inside each row. Numbers stay valid
 #                            until the next search.
 #   far chair             -> FAR search (~12 s): whole image + 6 overlapping tiles at full resolution; adds only the
-#                            small objects the whole image missed; for classes YOLO knows, YOLOv5l (GPU service :8750)
+#                            small objects the whole image missed; for classes the detector knows, the GPU detector (:8750)
 #                            must confirm each one; others are marked "?" (unverified)
 #   describe 3            -> describes object #3 of the last search (Florence-2 caption of that crop)
+#   POST /caption (body: an image, JPEG/PNG) -> {"caption": "..."}: <MORE_DETAILED_CAPTION> of that image (the GPU
+#                            detector's captioner "florence": the semantic map's object descriptions)
 #   show                  -> publishes the last numbered image again and repeats the list
 #   check chair           -> the old checklist answer: "Is there a chair" + "How many chair"
 #   all                   -> ~/perception_test/checklist.yaml (full checklist; env FLORENCE_CHECKLIST)
@@ -19,7 +21,7 @@
 # GET /last -> JSON of the last numbered search (boxes, frame stamp): florence_cmd_relay.py adds the lidar distance
 #              and publishes /florence/objects_3d -> yolo_cmd_bridge (Go2) saves them as F1, F2 ... ("go F1").
 # Testing without the camera: /run?q=chair&img=/path/photo.jpg
-import json, math, os, sys, tempfile, threading, time, traceback, urllib.parse, urllib.request
+import io, json, math, os, sys, tempfile, threading, time, traceback, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
@@ -34,7 +36,7 @@ from inspection_perception.annotation import _load_font, encode_jpeg  # noqa
 DEFAULT_LIST = os.environ.get("FLORENCE_CHECKLIST", os.path.expanduser("~/perception_test/checklist.yaml"))
 EVIDENCE = os.path.expanduser("~/perception_test/evidence")
 ANNOTATE_URL = "http://127.0.0.1:8730"
-YOLO_URL = "http://127.0.0.1:8750"   # our YOLOv5l GPU service (start_yolo_gpu_agx.sh)
+YOLO_URL = "http://127.0.0.1:8750"   # our GPU detector service (start_yolo_gpu_agx.sh: YOLOv5l or RF-DETR)
 FOV_DEG = 90.0            # fallback only: undistorted camera, about 90 deg wide
 
 
@@ -215,12 +217,6 @@ def find(phrase, img_path=None):
     return txt if shown else txt + "\n(annotated image not published: frame server :8730 not running)"
 
 
-def _inter(a, b):
-    w = min(a["x1"], b["x1"]) - max(a["x0"], b["x0"])
-    h = min(a["y1"], b["y1"]) - max(a["y0"], b["y0"])
-    return max(0.0, w) * max(0.0, h)
-
-
 def _yolo_names():
     try:
         return {v.lower(): int(k) for k, v in json.loads(urllib.request.urlopen(YOLO_URL + "/names", timeout=3).read()).items()}
@@ -229,33 +225,27 @@ def _yolo_names():
 
 
 def _yolo_confirms(rgb, b, cls_id):
-    """YOLOv5l (GPU service) on crops around box b: does it see class cls_id overlapping b? None = service down.
-    YOLO needs context: on a tight crop it misses a chair it sees at 0.89 with more room around it, so it tries a
-    crop with 1x and then 2x the object size as margin before saying no."""
-    import cv2
+    """The GPU detector service (YOLOv5l or RF-DETR, detector/detector_service.py) on crops around box b: does it see
+    class cls_id overlapping b? None = service down. The detector needs context: on a tight crop it misses a chair it
+    sees at 0.89 with more room around it, so it tries a crop with 1x and then 2x the object size as margin before
+    saying no. track=0: one-off images, the tracker of the live stream is not touched."""
     H, W = rgb.shape[:2]
     bw, bh = b["x1"] - b["x0"], b["y1"] - b["y0"]
     for frac in (1.0, 2.0):
         m = max(frac * max(bw, bh), 40)
         x0, y0 = int(max(0, b["x0"] - m)), int(max(0, b["y0"] - m))
         x1, y1 = int(min(W, b["x1"] + m)), int(min(H, b["y1"] + m))
-        crop = np.ascontiguousarray(rgb[y0:y1, x0:x1, ::-1])           # BGR, as their detector sends it
-        ch, cw = crop.shape[:2]
-        r = 640.0 / max(ch, cw)
-        nw, nh = int(round(cw * r)), int(round(ch * r))
-        lb = cv2.resize(crop, (nw, nh))
-        pw, ph = (32 - nw % 32) % 32, (32 - nh % 32) % 32
-        lb = cv2.copyMakeBorder(lb, 0, ph, 0, pw, cv2.BORDER_CONSTANT, value=(114, 114, 114))
+        crop = np.ascontiguousarray(rgb[y0:y1, x0:x1, ::-1])           # BGR, as the ROS node sends frames
         try:
-            req = urllib.request.Request(YOLO_URL + "/infer?conf=0.20", data=lb.tobytes(),
-                                         headers={"X-Shape": "%d,%d" % lb.shape[:2]}, method="POST")
-            rows = json.loads(urllib.request.urlopen(req, timeout=10).read())
+            req = urllib.request.Request(YOLO_URL + "/detect?conf=0.20&track=0", data=crop.tobytes(),
+                                         headers={"X-Shape": "%d,%d" % crop.shape[:2]}, method="POST")
+            dets = json.loads(urllib.request.urlopen(req, timeout=10).read())["objects"]
         except Exception:
             return None
-        tb = {"x0": (b["x0"] - x0) * r, "y0": (b["y0"] - y0) * r, "x1": (b["x1"] - x0) * r, "y1": (b["y1"] - y0) * r}
-        for x_0, y_0, x_1, y_1, conf, k in rows:
-            if int(k) == cls_id:
-                yb = {"x0": x_0, "y0": y_0, "x1": x_1, "y1": y_1}
+        tb = {"x0": b["x0"] - x0, "y0": b["y0"] - y0, "x1": b["x1"] - x0, "y1": b["y1"] - y0}
+        for d in dets:
+            if d["cls"] == cls_id:
+                yb = dict(zip(("x0", "y0", "x1", "y1"), d["box"]))
                 if _inter(tb, yb) > 0.3 * min(_area(tb), _area(yb)):
                     return True
         if x0 == 0 and y0 == 0 and x1 == W and y1 == H:
@@ -316,7 +306,7 @@ def find_far(phrase, img_path=None):
         pass
     txt = list_text(phrase, objs, time.time() - t)
     if cls_id is not None:
-        note = "Far search: whole image + 6 tiles -> %d extra far object(s); YOLOv5l confirmed them" % len(kept)
+        note = "Far search: whole image + 6 tiles -> %d extra far object(s); the detector confirmed them" % len(kept)
         note += ", %d discarded (YOLO did not see a %s there)." % (dropped, phrase) if dropped else "."
         if unverified:
             note += " %d could not be checked (YOLO service down): marked '?'." % unverified
@@ -408,9 +398,25 @@ def run(q, img_path=None):
     return find(q, img_path)
 
 
+def caption_image(data):
+    """An image (encoded bytes) -> Florence-2's most descriptive caption (<MORE_DETAILED_CAPTION>)."""
+    rgb = np.array(Image.open(io.BytesIO(data)).convert("RGB"))
+    with LOCK:
+        return BACKEND.caption(rgb, length="detailed")
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
+
+    def do_POST(self):
+        if urllib.parse.urlparse(self.path).path != "/caption":
+            return self._send(404, "not found")
+        try:
+            data = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            self._send(200, json.dumps({"caption": caption_image(data)}), "application/json")
+        except Exception as e:
+            self._send(500, json.dumps({"caption": None, "error": "%s: %s" % (type(e).__name__, e)}), "application/json")
 
     def _send(self, code, text, ctype="text/plain; charset=utf-8"):
         body = text.encode("utf-8")

@@ -1,7 +1,9 @@
 # Image odin-gpu:go2 - the GPU model services of the Go2 stack, everything inside (nothing to copy from the host):
 #   CUDA 12.6 / cuDNN 9 / TensorRT 10.3 (NVIDIA JetPack image) + Python 3.10 virtualenv with torch 2.8 (Jetson wheel),
 #   the Odin-perception code (pinned commit + our patch) and the Florence-2 model (pinned revision, downloaded at build time).
-# Only the YOLO weights/engine (built per device) and the service scripts still come from the host (~/odin_test, mounted).
+# It runs the Florence-2 service and the detector service (detector/: YOLOv5, RF-DETR or YOLOE + a tracker).
+# Only the detector model files (TensorRT engines are built per device) and the service scripts come from the host
+# (~/odin_test, mounted).
 # Build from the REPOSITORY ROOT (needs the patch and the requirements file; internet for the model and the wheels):
 #   docker build -f go2_agx/agx/docker/Dockerfile.gpu -t odin-gpu:go2 .
 # JetPack 6 hosts need no CUDA packages for this: the nvidia runtime only supplies the driver, the rest is here.
@@ -25,6 +27,26 @@ RUN python3 -m venv /opt/odin-perception/.venv \
  && /opt/odin-perception/.venv/bin/pip install --no-cache-dir -r /tmp/perception-requirements.txt
 RUN /opt/odin-perception/.venv/bin/python -c "from huggingface_hub import snapshot_download; \
 snapshot_download(repo_id='microsoft/Florence-2-base-ft', revision='$FLORENCE_REVISION', local_dir='/opt/odin-perception/models/florence2-base-ft')"
-ENV PYTHONUNBUFFERED=1 NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=all HF_HUB_OFFLINE=1 ODIN_PERCEPTION=/opt/odin-perception
+# The detector service (detector/): BoT-SORT (BoxMOT, AGPL-3.0), SAM 2.1, YOLOE (Ultralytics, AGPL-3.0) and OpenCLIP in the
+# same venv, WITHOUT changing anything already in it (constraints = its pip freeze: the build fails instead of upgrading
+# torch/numpy/transformers). BoxMOT and Ultralytics go in with --no-deps (BoxMOT asks for NumPy 2, which breaks the
+# Jetson torch; Ultralytics would pull opencv-python next to the headless one) plus the modules they import.
+# JetPack's TensorRT Python bindings (not on PyPI) are added at the end of the venv's path (jetpack.pth).
+ARG BOXMOT_VERSION=26.0.0
+ARG SAM2_COMMIT=2b90b9f5ceec907a1c18123530e92e794ad901a4
+ARG ULTRALYTICS_VERSION=8.4.220
+ARG ULTRALYTICS_CLIP_COMMIT=7ffa84b3bfa40c42ecc1c77147a855e69cb2dd40
+ARG OPEN_CLIP_VERSION=2.32.0
+RUN P=/opt/odin-perception/.venv/bin/pip && $P freeze > /tmp/constraints.txt \
+ && $P install --no-cache-dir --no-deps boxmot==$BOXMOT_VERSION ultralytics==$ULTRALYTICS_VERSION "ultralytics-thop>=2.2.4" \
+    open_clip_torch==$OPEN_CLIP_VERSION \
+ && $P install --no-cache-dir -c /tmp/constraints.txt filterpy "lapcpp>=1,<2" "gdown>=5.1,<6" rich matplotlib psutil polars scipy ftfy regex \
+ && $P install --no-cache-dir -c /tmp/constraints.txt "setuptools>=69,<76" wheel hydra-core iopath \
+ && SAM2_BUILD_CUDA=0 $P install --no-cache-dir --no-build-isolation --no-deps git+https://github.com/facebookresearch/sam2.git@$SAM2_COMMIT \
+ && $P install --no-cache-dir --no-deps git+https://github.com/ultralytics/CLIP.git@$ULTRALYTICS_CLIP_COMMIT \
+ && echo /usr/lib/python3.10/dist-packages > $(/opt/odin-perception/.venv/bin/python -c "import site; print(site.getsitepackages()[0])")/jetpack.pth \
+ && YOLO_OFFLINE=true /opt/odin-perception/.venv/bin/python -c "import boxmot, sam2, clip, open_clip, tensorrt; from ultralytics import YOLOE; print('detector packages OK')"
+ENV PYTHONUNBUFFERED=1 NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=all HF_HUB_OFFLINE=1 ODIN_PERCEPTION=/opt/odin-perception \
+    YOLO_OFFLINE=true YOLO_AUTOINSTALL=false PIP_NO_INDEX=1
 LABEL odin.perception=baked
 CMD ["sleep","infinity"]
