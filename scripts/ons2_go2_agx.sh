@@ -38,6 +38,8 @@ ons2_source_ros1
 ons2_require_tmux
 ons2_new_session "${SESSION}" roscore
 ENV_PREFIX="source /opt/ros/noetic/setup.bash && source ${REPO_ROOT}/ros_ws/devel/setup.bash && export GO2_ROOT=${REPO_ROOT} && export ROS_MASTER_URI=${ROS_MASTER_URI}"
+# OUR: the ROS-free logic of the GPU detector (go2_agx/agx/perception_core) for yolo_cmd_bridge.py and the semantic map
+CORE_PATH="export PYTHONPATH=${REPO_ROOT}/go2_agx/agx:\${PYTHONPATH:-}"
 
 ons2_log "w0 ROS master (shared with the AGX): ${ROS_MASTER_URI}"
 if timeout 3 rosparam get /run_id >/dev/null 2>&1; then
@@ -88,11 +90,11 @@ if [[ "${ONS2_YOLO:-0}" = "2" ]]; then
   # OUR: --with-yolo-agx = detector on the AGX GPU (YOLOv5l, start_yolo_gpu_agx.sh); here only tf_relay + object_query
   ons2_start_window "${SESSION}" yolo "${ENV_PREFIX} && roslaunch yolo_ros yolo_query_only.launch 2>&1 | tee ${LOG_DIR}/yolo.log"
   ons2_log "w5 yolo_ros query side (detector: AGX GPU YOLOv5l; window yolo: type list / chair ...)"
-  ons2_start_window "${SESSION}" yolocmd "${ENV_PREFIX} && python3 ${REPO_ROOT}/scripts/yolo_cmd_bridge.py"
+  ons2_start_window "${SESSION}" yolocmd "${ENV_PREFIX} && ${CORE_PATH} && python3 ${REPO_ROOT}/scripts/yolo_cmd_bridge.py"
 elif [[ "${ONS2_YOLO:-0}" = "1" ]]; then
   ons2_start_window "${SESSION}" yolo "${ENV_PREFIX} && roslaunch yolo_ros yolo_detection.launch 2>&1 | tee ${LOG_DIR}/yolo.log"
   ons2_log "w5 their yolo_ros (window yolo: type list / chair / move to the front of the chair)"
-  ons2_start_window "${SESSION}" yolocmd "${ENV_PREFIX} && python3 ${REPO_ROOT}/scripts/yolo_cmd_bridge.py"
+  ons2_start_window "${SESSION}" yolocmd "${ENV_PREFIX} && ${CORE_PATH} && python3 ${REPO_ROOT}/scripts/yolo_cmd_bridge.py"
   ons2_start_window "${SESSION}" yoloview "${ENV_PREFIX} && python3 ${REPO_ROOT}/scripts/yolo_debug_compress.py"
 fi
 if [[ "${ONS2_CLOUD:-0}" = "1" ]]; then
@@ -100,6 +102,11 @@ if [[ "${ONS2_CLOUD:-0}" = "1" ]]; then
   # the cloud side itself (gateways, AWS) is the Pulse profile in ardia-robotics. No AWS code and no motion command here.
   ons2_start_window "${SESSION}" cloud "${ENV_PREFIX} && export STACK_COMMIT=\$(cat ${REPO_ROOT}/.stack_commit 2>/dev/null) STACK_IMAGES=ons2=ons2:go2,gpu=odin-gpu:go2 && python3 ${REPO_ROOT}/go2_agx/cloud/cloud_publisher.py _config:=${REPO_ROOT}/go2_agx/cloud/config/cloud_publisher.yaml 2>&1 | tee ${LOG_DIR}/cloud_node.log"
   ons2_log "w6 cloud_publisher (window cloud; needs the ROS 1 -> ROS 2 bridge odin-bridge for the cloud side)"
+fi
+if [[ "${ONS2_SEMMAP:-0}" = "1" ]]; then
+  # OUR: --with-semantic-map = semantic map MVP (go2_agx/semantic_map/README.md): /perception/objects -> objects in the map frame
+  ons2_start_window "${SESSION}" semmap "${ENV_PREFIX} && ${CORE_PATH} && python3 ${REPO_ROOT}/go2_agx/semantic_map/semantic_map_node.py _save_dir:='${SEMANTIC_MAP_DIR:-}' 2>&1 | tee ${LOG_DIR}/semantic_map.log"
+  ons2_log "w7 semantic_map (window semmap: /semantic_map/objects, /semantic_map/markers)"
 fi
 ons2_start_window "${SESSION}" control "${ENV_PREFIX} && export PYTHONPATH=/opt/ros/noetic/lib/python3/dist-packages:\${PYTHONPATH:-} && /usr/bin/python3 ${REPO_ROOT}/ros_ws/scripts/test_nav_control_rospy.py --allow-motion"
 ons2_log "=================================================="
