@@ -168,9 +168,13 @@ stuck_escape:
   path_block_frames: 5
   path_block_clear_frames: 10
 
-# Dynamic follow target obstacle masking (disabled by default)
+# Dynamic follow target obstacle masking (upstream default: disabled).
+# go2_agx (3 Dec): ENABLED. scripts/yolo_cmd_bridge.py publishes the followed person's circle (odom frame, 2 Hz) while
+# it sees them and valid=false when it loses them or stops. Without it NeuPAN treated the person it was following as an
+# obstacle: the follow started with a forward + sideways swerve and weaved. Points inside the circle are not obstacles
+# and stuck_escape is suspended only while the circle is fresh (stale_sec).
 follow_target:
-  enable: false
+  enable: true
   topic: "/waypoint_manager/follow_target"
   stale_sec: 2.0
   suspend_escape: true
