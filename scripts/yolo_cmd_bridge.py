@@ -36,19 +36,45 @@ from visualization_msgs.msg import Marker, MarkerArray
 
 SESSION_WIN = "ons2_go2:yolo"
 CAMERA_FRAME = "camera_link"          # their tf_relay_node: odin1_base_link -> lidar_link -> camera_link
-STANDOFF_GO, STANDOFF_FOLLOW = 0.8, 1.2
+def _env_f(name, default):
+    """Distances and angles can be tuned on the robot without editing the file: GO2_<NAME>=<number>."""
+    try:
+        return float(os.environ.get("GO2_" + name, default))
+    except ValueError:
+        return float(default)
+
+
+STANDOFF_GO = _env_f("STANDOFF_GO", 0.8)            # go N / go F1 to an object: goal this far in front of it
+# 3 Dec (demo feedback): "go to a person" ended < 1 m from them, too close for a person and for the camera to keep
+# them in view. A person gets a wider standoff than a chair.
+STANDOFF_GO_PERSON = _env_f("STANDOFF_GO_PERSON", 1.5)
 FOLLOW_HZ, LOST_SEC, ASSOC_M = 2.0, 4.0, 1.5
 FOLLOW_FRESH_SEC = 0.8      # a detection older than this is NOT "seeing" the person
 FOLLOW_JUMP_M = 0.8         # once locked, an estimate farther than this from the person is another object
 FOLLOW_EMA = 0.6            # smoothing of the person position (weight of the new measurement)
 # v3 (17 Nov, after the first tests: it moved in jerks / barely moved). NeuPAN stops 0.45 m BEFORE any goal
 # (arrive_threshold), so a goal must be >= 0.6 m ahead to make it walk at all.
-FOLLOW_GAP = 0.8            # goal = 0.8 m before the person -> NeuPAN stops ~1.25 m from the person
-FOLLOW_START_AHEAD = 0.6    # start walking when the goal is >= 0.6 m ahead (person >= ~1.4 m)...
-FOLLOW_KEEP_AHEAD = 0.2     # ...and keep updating it while >= 0.2 m ahead (NeuPAN stops by itself near it)
-FOLLOW_STOP_M = 1.0         # person closer than this (robot centre) -> STOP at once
-FOLLOW_TURN_DEG = 25.0      # robot standing and person more than this to a side -> turn in place to face them
-FOLLOW_MAX_BEARING = 60.0   # walking and person more than this to a side -> stop, then turn
+# v4 (3 Dec, demo feedback): v3 stopped ~1.25 m from the person's centre measured from the robot's centre, i.e. the
+# camera (0.30 m ahead of the centre) ended < 1 m from the person: one step to the side and they left the picture.
+# All distances are robot centre -> person centre.
+FOLLOW_GAP = _env_f("FOLLOW_GAP", 1.3)            # goal 1.3 m before the person -> NeuPAN stops ~1.75 m from them
+FOLLOW_START_AHEAD = _env_f("FOLLOW_START_AHEAD", 0.6)  # start walking when the goal is >= 0.6 m ahead (person >= ~1.9 m)...
+FOLLOW_KEEP_AHEAD = _env_f("FOLLOW_KEEP_AHEAD", 0.2)    # ...and keep updating it while >= 0.2 m ahead
+FOLLOW_STOP_M = _env_f("FOLLOW_STOP_M", 1.4)      # person closer than this -> STOP at once
+# v4: turn sooner and more often, so the person stays near the middle of the picture (v3: 25 deg, 1.5 s pause).
+FOLLOW_TURN_DEG = _env_f("FOLLOW_TURN_DEG", 15.0)  # robot standing and person more than this to a side -> turn to face
+FOLLOW_TURN_PAUSE = _env_f("FOLLOW_TURN_PAUSE", 0.6)   # wait this long after a turn before the next one
+FOLLOW_MAX_BEARING = _env_f("FOLLOW_MAX_BEARING", 50.0)  # walking and person more than this to a side -> stop, then turn
+FOLLOW_REACQ_SPEED = 0.8    # m/s: once unseen, accept the person this much farther per second (they kept walking)
+FOLLOW_REACQ_MAX_M = 2.5
+# v4: NeuPAN's follow-target mask (upstream ONS2, robots/go2_agx/neupan/config.yaml follow_target): while this circle
+# is published and fresh, NeuPAN does not treat the followed person as an obstacle and suspends stuck_escape. Without
+# it NeuPAN steered AROUND the person it was following (the forward + sideways start, the weaving).
+FOLLOW_MASK_TOPIC = "/waypoint_manager/follow_target"
+FOLLOW_MASK_RADIUS = _env_f("FOLLOW_MASK_RADIUS", 0.45)
+# v4: when the person is lost, turn in place toward the side they left by (mission_manager follow search,
+# rotation only, its own clearance gate), at most this far. 0 turns the search off.
+FOLLOW_SEARCH_LIMIT_DEG = _env_f("FOLLOW_SEARCH_LIMIT_DEG", 120.0)
 # MANUAL TAKEOVER (17 Nov: follow fought the remote, pulling the robot back to the person). NeuPAN can no longer
 # reverse and is diff-drive (no sideways motion), so per 0.5 s loop: backward > 8 cm, sideways > 10 cm, or any motion
 # (> 12 cm / 15 deg) while follow commands nothing -> it is the REMOTE (or someone pushing): follow stops itself.
@@ -64,7 +90,8 @@ NOISE = ("Ultralytics Settings", "yolo settings", "docs.ultralytics.com")
 names, last3d = {}, {"msg": None, "t": 0.0}   # t = arrival time (local clock)
 numbered = []                          # last "list": [{n, cls, conf, mx, my, dist, side}]
 follow = {"on": False, "cls": None, "x": 0.0, "y": 0.0, "seen": 0.0, "searching": False, "moving": False,
-          "locked": False, "turning": False, "turned_at": 0.0, "prev": None, "cmd_at": 0.0}
+          "locked": False, "turning": False, "turned_at": 0.0, "prev": None, "cmd_at": 0.0, "gen": 0,
+          "bearing": 0.0, "search_on": False}
 DWELL_SEC = 3.0                        # default wait at each stop of a multi-stop "go"
 FLO_TTL = 600.0                        # Florence objects are remembered 10 min (or until "forget"/a new search)
 flo = {"objs": [], "phrase": "", "t": 0.0}   # [{id "F1", name, label, mx, my, dist0}]
@@ -98,6 +125,28 @@ def robot_pose(tfb):
     return t.translation.x, t.translation.y, yaw
 
 
+def _apply(t, x, y, z):
+    """Point (x, y, z) through transform t (geometry_msgs/Transform) -> (x, y)."""
+    qx, qy, qz, qw = t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w
+    ix = qw * x + qy * z - qz * y
+    iy = qw * y + qz * x - qx * z
+    iz = qw * z + qx * y - qy * x
+    iw = -qx * x - qy * y - qz * z
+    rx = ix * qw + iw * -qx + iy * -qz - iz * -qy
+    ry = iy * qw + iw * -qy + iz * -qx - ix * -qz
+    return rx + t.translation.x, ry + t.translation.y
+
+
+def map_to_odom(tfb, x, y):
+    """A map point in the odom frame (the frame of the follow-target mask)."""
+    t = tfb.lookup_transform("odom", "map", rospy.Time(0), rospy.Duration(0.2)).transform
+    return _apply(t, x, y, 0.0)
+
+
+def standoff_for(cls):
+    return STANDOFF_GO_PERSON if (cls or "").lower() == "person" else STANDOFF_GO
+
+
 def to_map(tfb, frame, x, y, z, stamp=None):
     """camera point -> map (manual quaternion rotation; avoids tf2_geometry_msgs/PyKDL on Python 3.10).
     stamp: use the TF of that moment (Florence photo, ~2 s old); falls back to the latest TF."""
@@ -109,15 +158,7 @@ def to_map(tfb, frame, x, y, z, stamp=None):
             t = None
     if t is None:
         t = tfb.lookup_transform("map", frame, rospy.Time(0), rospy.Duration(0.5)).transform
-    qx, qy, qz, qw = t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w
-    # v' = q * v * q^-1
-    ix = qw * x + qy * z - qz * y
-    iy = qw * y + qz * x - qx * z
-    iz = qw * z + qx * y - qy * x
-    iw = -qx * x - qy * y - qz * z
-    rx = ix * qw + iw * -qx + iy * -qz - iz * -qy
-    ry = iy * qw + iw * -qy + iz * -qx - ix * -qz
-    return rx + t.translation.x, ry + t.translation.y
+    return _apply(t, x, y, z)    # v' = q * v * q^-1
 
 
 def objects(tfb, only=None, max_age=None):
@@ -249,6 +290,12 @@ def main():
     rospy.Subscriber("/yolo_detections_3d", Detection3DArray, lambda m: last3d.update(msg=m, t=time.time()),
                      queue_size=1)
     stop_pub = rospy.Publisher("/neupan/stop", Empty, queue_size=1)
+    try:
+        from nav_interfaces.msg import FollowTarget
+        mask_pub = rospy.Publisher(FOLLOW_MASK_TOPIC, FollowTarget, queue_size=1)
+    except ImportError:            # an older nav_interfaces build: follow works, NeuPAN just keeps avoiding the person
+        FollowTarget = mask_pub = None
+        rospy.logwarn("nav_interfaces/FollowTarget not built: no follow-target mask for NeuPAN")
     bb = logging.getLogger("follow_blackbox"); bb.setLevel(logging.INFO); bb.propagate = False
     try:
         h = logging.handlers.RotatingFileHandler(BLACKBOX, maxBytes=5_000_000, backupCount=3)
@@ -353,11 +400,48 @@ def main():
         except Exception as e:
             return False, "dynamic mode not available (%s)" % e
 
+    def publish_mask(valid, x=0.0, y=0.0):
+        """Follow-target mask for NeuPAN (odom frame). valid=False hands the person back to obstacle avoidance."""
+        if mask_pub is None:
+            return
+        m = FollowTarget()
+        m.header.frame_id, m.header.stamp = "odom", rospy.Time.now()
+        if valid:
+            try:
+                m.x, m.y = map_to_odom(tfb, x, y)
+            except Exception:
+                valid = False
+        m.radius, m.valid = (FOLLOW_MASK_RADIUS if valid else 0.0), valid
+        mask_pub.publish(m)
+
+    def start_search(direction):
+        """Lost: turn in place toward where the person was last seen (mission_manager follow search; a new dynamic
+        goal or /neupan/stop ends it). Bounded by FOLLOW_SEARCH_LIMIT_DEG."""
+        if FOLLOW_SEARCH_LIMIT_DEG <= 0:
+            return "search off"
+        try:
+            from nav_interfaces.srv import FollowSearch, FollowSearchRequest
+            rospy.wait_for_service("/waypoint_manager/follow_search", 1.0)
+            r = FollowSearchRequest()
+            r.direction = 1.0 if direction >= 0 else -1.0
+            r.last_bearing_rad = math.radians(follow["bearing"])
+            r.step_deg, r.total_limit_deg, r.timeout_sec = 45.0, FOLLOW_SEARCH_LIMIT_DEG, 15.0
+            res = rospy.ServiceProxy("/waypoint_manager/follow_search", FollowSearch)(r)
+            blackbox("FOLLOW SEARCH %s -> %s %s" % ("left" if direction >= 0 else "right", res.accepted, res.message))
+            follow["search_on"] = bool(res.accepted)
+            return ("turning %s to look for it" % ("left" if direction >= 0 else "right")) if res.accepted \
+                else "search refused (%s)" % res.message
+        except Exception as e:
+            blackbox("FOLLOW SEARCH failed: %s" % e)
+            return "search not available"
+
     def halt_everything():
         """Stop EVERYTHING that can move the robot, whatever state it is in (also after a bridge restart, when
         follow["on"] is False but THEIR mission_manager may still be in follow/DYNAMIC mode)."""
         was = follow["on"]
         follow.update(on=False, moving=False)
+        follow["gen"] += 1             # any running follow loop ends at its next tick
+        publish_mask(False)
         stop_pub.publish(Empty())                  # NeuPAN clears its path + velocity; atomic_move aborts a turn
         ok, m = set_dynamic(False)                 # leave follow (dynamic) mode
         try:
@@ -407,7 +491,7 @@ def main():
     def hold(reason):
         """Stop the robot NOW but stay in follow mode: NeuPAN stops on /neupan/stop and THEIR mission_manager
         waits in DYNAMIC for the next goal. Only if we had sent it walking (no stop spam)."""
-        if follow["moving"]:
+        if follow["moving"] and not follow["searching"]:
             stop_pub.publish(Empty())
             follow["moving"] = False
             follow["cmd_at"] = time.time()
@@ -431,11 +515,12 @@ def main():
         blackbox("FOLLOW TURN start %+.0f deg" % deg)
         threading.Thread(target=run, daemon=True).start()
 
-    def follow_loop():
+    def follow_loop(gen):
+        """One loop per follow: a new 'follow N', stop, reset or a single 'go' bumps follow["gen"] and this ends."""
         period = 1.0 / FOLLOW_HZ
-        while not rospy.is_shutdown() and follow["on"]:
+        while not rospy.is_shutdown() and follow["on"] and follow["gen"] == gen:
             time.sleep(period)
-            if not follow["on"]:
+            if not follow["on"] or follow["gen"] != gen:
                 break
             try:
                 rx, ry, ryaw = robot_pose(tfb)
@@ -445,8 +530,8 @@ def main():
                     fwd = ddx * math.cos(prev[2]) + ddy * math.sin(prev[2])
                     side = -ddx * math.sin(prev[2]) + ddy * math.cos(prev[2])
                     dyaw = math.degrees(math.atan2(math.sin(ryaw - prev[2]), math.cos(ryaw - prev[2])))
-                    quiet = (not follow["moving"] and not follow["turning"]
-                             and time.time() - follow["cmd_at"] > 1.5)
+                    quiet = (not follow["moving"] and not follow["turning"] and not follow["search_on"]
+                             and time.time() - follow["cmd_at"] > 1.5)   # THEIR search turns the robot too
                     if (fwd < -FOLLOW_MANUAL_BACK or abs(side) > FOLLOW_MANUAL_SIDE
                             or (quiet and (abs(fwd) > FOLLOW_MANUAL_IDLE_M or abs(dyaw) > FOLLOW_MANUAL_IDLE_DEG))):
                         blackbox("FOLLOW MANUAL TAKEOVER: fwd=%.2f side=%.2f dyaw=%.0f quiet=%s robot=(%.2f, %.2f)"
@@ -458,14 +543,27 @@ def main():
                          if not o["nodepth"] and o.get("mx") is not None]
                 best = min(cands, key=lambda o: math.hypot(o["mx"] - follow["x"], o["my"] - follow["y"]), default=None)
                 jump = math.hypot(best["mx"] - follow["x"], best["my"] - follow["y"]) if best else 99.0
-                if best and jump < (FOLLOW_JUMP_M if follow["locked"] else ASSOC_M):
-                    a = FOLLOW_EMA if follow["locked"] else 1.0
+                # v4: a person who stepped out of the picture kept walking: the longer unseen, the farther they may be
+                unseen = max(0.0, time.time() - follow["seen"] - period)
+                reach = FOLLOW_JUMP_M if follow["locked"] else ASSOC_M
+                reach = min(FOLLOW_REACQ_MAX_M, max(reach, reach + FOLLOW_REACQ_SPEED * unseen)) if unseen > 0.5 else reach
+                if best and jump < reach:
+                    if follow["searching"]:
+                        blackbox("FOLLOW REACQUIRED %s after %.1f s, %.2f m from the last position"
+                                 % (follow["cls"], unseen, jump))
+                        if follow.get("search_on"):
+                            # end THEIR rotation search (leaving dynamic mode cancels it), then follow on
+                            set_dynamic(False); set_dynamic(True)
+                            follow["search_on"] = False
+                    a = FOLLOW_EMA if (follow["locked"] and unseen <= 0.5) else 1.0
                     follow.update(x=(1 - a) * follow["x"] + a * best["mx"], y=(1 - a) * follow["y"] + a * best["my"],
                                   seen=time.time(), searching=False, locked=True)
                     px, py = follow["x"], follow["y"]
                     L = math.hypot(px - rx, py - ry)
                     ang = math.atan2(py - ry, px - rx) - ryaw
                     bearing = math.degrees(math.atan2(math.sin(ang), math.cos(ang)))
+                    follow["bearing"] = bearing
+                    publish_mask(True, px, py)
                     g, _ = goal_in_front(px, py, rx, ry, FOLLOW_GAP)
                     gx, gy = g.pose.position.x, g.pose.position.y
                     ahead = (gx - rx) * math.cos(ryaw) + (gy - ry) * math.sin(ryaw)
@@ -476,7 +574,7 @@ def main():
                     elif follow["moving"] and abs(bearing) > FOLLOW_MAX_BEARING:
                         hold("person to the side (%.0f deg)" % bearing); what = "to the side, stopped"
                     elif not follow["moving"] and abs(bearing) > FOLLOW_TURN_DEG:
-                        if time.time() - follow["turned_at"] > 1.5:
+                        if time.time() - follow["turned_at"] > FOLLOW_TURN_PAUSE:
                             turn_async(max(-90.0, min(90.0, bearing))); what = "turning to face it"
                         else:
                             what = "to the side, waiting"
@@ -496,11 +594,14 @@ def main():
                     # not seen in a FRESH frame: stop at once instead of walking on to an old goal
                     if time.time() - follow["seen"] > 1.0:
                         hold("person not seen for %.1f s" % (time.time() - follow["seen"]))
+                    if time.time() - follow["seen"] > 2.0:
+                        publish_mask(False)          # do not walk into a person we no longer see
                     if time.time() - follow["seen"] > LOST_SEC and not follow["searching"]:
                         follow["searching"] = True
                         blackbox("FOLLOW LOST %s" % follow["cls"])
-                        say("> follow %s: target LOST (not seen for %.0f s). Robot stopped; 'stop' or 'follow N' "
-                            "again." % (follow["cls"], LOST_SEC))
+                        how = start_search(follow["bearing"]) if not follow["turning"] else "search skipped (turning)"
+                        say("> follow %s: target LOST (not seen for %.0f s). Robot stopped, %s; 'stop' or 'follow N' "
+                            "again." % (follow["cls"], LOST_SEC, how))
             except Exception as e:
                 rospy.logwarn_throttle(5, "follow: %s" % e)
 
@@ -513,13 +614,15 @@ def main():
             if re.match(r"^f\d+$", t):
                 o = next((x for x in flo_alive() if x["id"].lower() == t), None)
                 if o:
-                    targets.append({"tag": o["id"], "name": o["name"], "mx": o["mx"], "my": o["my"]})
+                    targets.append({"tag": o["id"], "name": o["name"], "mx": o["mx"], "my": o["my"],
+                                    "standoff": standoff_for(o["name"])})
                 else:
                     missing.append(t.upper())
             elif t.isdigit():
                 o = next((x for x in numbered if x.get("n") == int(t)), None)
                 if o and o.get("mx") is not None:
-                    targets.append({"tag": "#" + t, "name": o["cls"], "mx": o["mx"], "my": o["my"]})
+                    targets.append({"tag": "#" + t, "name": o["cls"], "mx": o["mx"], "my": o["my"],
+                                    "standoff": standoff_for(o["cls"])})
                 else:
                     missing.append("#" + t)
             else:
@@ -532,10 +635,10 @@ def main():
         wps, lines = [], []
         for i, t in enumerate(targets):
             L = math.hypot(t["mx"] - px, t["my"] - py)
-            if i == 0 and L < STANDOFF_GO + 0.6:
+            if i == 0 and L < t["standoff"] + 0.6:
                 lines.append("  -  %s %s: only %.1f m away, skipped (already in front)" % (t["tag"], t["name"], L))
                 continue
-            g, how = reachable_goal(t["mx"], t["my"], px, py, STANDOFF_GO)
+            g, how = reachable_goal(t["mx"], t["my"], px, py, t["standoff"])
             if g is None:
                 lines.append("  -  %s %s: no free spot around it (%s), skipped" % (t["tag"], t["name"], how))
                 continue
@@ -549,8 +652,7 @@ def main():
         if not wps:
             say("> %s\nNo reachable stop:\n%s" % (cmd, "\n".join(lines))); return
         if follow["on"]:
-            follow["on"] = False
-            set_dynamic(False)
+            halt_everything()
         try:
             rospy.ServiceProxy("/waypoint_manager/cancel", Trigger)()   # replace whatever was running
             time.sleep(0.5)
@@ -599,9 +701,12 @@ def main():
                         " use YOLO 'follow N'." % (cmd, o["id"])); return
                 rx, ry = robot_xy(tfb)
                 L = math.hypot(o["mx"] - rx, o["my"] - ry)
-                if L < STANDOFF_GO + 0.6:
+                so = standoff_for(o["name"])
+                if L < so + 0.6:
                     say("> %s\n%s %s is only %.1f m away: already in front of it." % (cmd, o["id"], o["name"], L)); return
-                g, how = reachable_goal(o["mx"], o["my"], rx, ry, STANDOFF_GO)
+                if follow["on"]:
+                    halt_everything()        # a single go ends a follow (else DYNAMIC mode keeps the robot)
+                g, how = reachable_goal(o["mx"], o["my"], rx, ry, so)
                 if g is None:
                     say("> %s\nCannot reach %s %s (%.1f m): no free spot around it (%s)." % (cmd, o["id"], o["name"], L, how))
                     return
@@ -616,11 +721,14 @@ def main():
                     return
                 rx, ry = robot_xy(tfb)
                 if parts[0] == "go":
-                    g, L = goal_in_front(o["mx"], o["my"], rx, ry, STANDOFF_GO)
-                    if L < STANDOFF_GO + 0.6:
+                    so = standoff_for(o["cls"])
+                    g, L = goal_in_front(o["mx"], o["my"], rx, ry, so)
+                    if L < so + 0.6:
                         say("> %s\n%s #%d is only %.1f m away: already in front of it." % (cmd, o["cls"], n, L))
                         return
-                    g, how = reachable_goal(o["mx"], o["my"], rx, ry, STANDOFF_GO)
+                    if follow["on"]:
+                        halt_everything()    # a single go ends a follow (else DYNAMIC mode keeps the robot)
+                    g, how = reachable_goal(o["mx"], o["my"], rx, ry, so)
                     if g is None:
                         say("> %s\nCannot reach %s #%d (%.1f m, %s): no free spot around it (%s)."
                             % (cmd, o["cls"], n, L, o["side"], how))
@@ -629,18 +737,23 @@ def main():
                     say("> %s\nGoing to %s #%d (%.1f m, %s): goal %s, facing it."
                         % (cmd, o["cls"], n, L, o["side"], how))
                 else:
+                    if follow["on"]:
+                        follow["gen"] += 1       # a new follow replaces the running one (one loop at a time)
+                        publish_mask(False)
                     ok, m = set_dynamic(True)
-                    if not ok:
+                    if not ok and "Already in dynamic mode" not in m:
                         say("> %s\nCannot follow: %s" % (cmd, m)); return
+                    follow["gen"] += 1
                     follow.update(on=True, cls=o["cls"], x=o["mx"], y=o["my"], seen=time.time(), searching=False,
                                   moving=False, locked=False, turning=False, turned_at=0.0, prev=None,
-                                  cmd_at=time.time())
+                                  cmd_at=time.time(), bearing=0.0, search_on=False)
                     blackbox("FOLLOW START %s #%d at map (%.2f, %.2f), %.2f m %s; robot=(%.2f, %.2f)"
                              % (o["cls"], n, o["mx"], o["my"], o["dist"], o["side"], rx, ry))
-                    threading.Thread(target=follow_loop, daemon=True).start()
-                    say("> %s\nFollowing %s #%d (%.1f m, %s): it walks when the person is > ~1.4 m away and "
-                        "stops ~1.2 m from them, turns to face them, never backwards. 'stop' to end."
-                        % (cmd, o["cls"], n, o["dist"], o["side"]))
+                    threading.Thread(target=follow_loop, args=(follow["gen"],), daemon=True).start()
+                    say("> %s\nFollowing %s #%d (%.1f m, %s): it first turns to face them, walks when they are > ~%.1f m "
+                        "away and stops ~%.1f m from them, never backwards. 'stop' to end."
+                        % (cmd, o["cls"], n, o["dist"], o["side"], FOLLOW_GAP + FOLLOW_START_AHEAD,
+                           FOLLOW_GAP + 0.45))
                 return
             their = type_into_their_node(cmd)
             text = "> " + cmd + "\n"

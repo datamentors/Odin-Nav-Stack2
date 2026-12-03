@@ -119,6 +119,15 @@ map, so they can be used by `go F#`.
 - **No reverse and lower speed** in the NeuPAN profile (§2.2).
 - **Follow uses fresh detections only**, placed on the map with the transform at the time of the photo; goals are
   sent only when the person is in front of the robot and beyond the stop distance, otherwise the robot stops and waits.
+- **Follow keeps its distance and its person** (3 Dec 2026, demo feedback): it first turns in place to face the person,
+  stops ~1.75 m from them (robot centre; the camera is 0.30 m ahead of it), turns again beyond 15°, and accepts the
+  person farther away the longer they were out of the picture. While it sees the person it publishes their circle on
+  `/waypoint_manager/follow_target` (odom frame, `nav_interfaces/FollowTarget`), and `robots/go2_agx/neupan/config.yaml`
+  enables NeuPAN's follow-target mask: NeuPAN no longer treats the followed person as an obstacle (before, it swerved
+  around them: the forward + sideways start) and suspends stuck_escape while the circle is fresh. Lost: the circle is
+  withdrawn and the robot turns toward the side the person left by (mission_manager follow search, at most 120°).
+  `go N` to a person stops 1.5 m in front of them (objects: 0.8 m). A second `follow N` replaces the running follow;
+  a single `go` ends it.
 - **Manual takeover:** if the operator moves the robot with the remote while following, follow stops instead of
   pulling the robot back.
 - **`stop` and `reset`** buttons in the Foxglove layout. `reset` also replaces the latched route, so a restarted
@@ -400,6 +409,16 @@ computer and the AGX, with the same values. The scripts stop with a message whil
 | `FLORENCE_CHECKLIST` | `~/perception_test/checklist.yaml` | List used by the Florence command `all` |
 | `ONS2_MAP_PCD` | `~/ons2/ros_ws/src/map_planner/maps/map.pcd` | Point cloud shown by `cloud_view.py` |
 | `GO2_LOG_DIR` | `~/ons2/logs` | Logs, including the follow log |
+| `GO2_FOLLOW_GAP` | `1.3` | Follow: goal this far before the person (robot centre to person centre); NeuPAN stops ~0.45 m earlier |
+| `GO2_FOLLOW_STOP_M` | `1.4` | Follow: person closer than this, stop at once |
+| `GO2_FOLLOW_TURN_DEG` / `GO2_FOLLOW_TURN_PAUSE` | `15` / `0.6` | Follow: turn in place to face the person beyond this angle, at most once per this many seconds |
+| `GO2_FOLLOW_MAX_BEARING` | `50` | Follow: walking and the person more than this to a side, stop and turn |
+| `GO2_FOLLOW_SEARCH_LIMIT_DEG` | `120` | Follow: when lost, turn toward the side the person left by, at most this far (0 = off) |
+| `GO2_FOLLOW_MASK_RADIUS` | `0.45` | Follow: radius of the follow-target mask sent to NeuPAN |
+| `GO2_STANDOFF_GO` / `GO2_STANDOFF_GO_PERSON` | `0.8` / `1.5` | `go N` / `go F1`: stop this far in front of an object / a person |
+
+The `GO2_*` follow and standoff values are read by `yolo_cmd_bridge.py` when it starts (the `yolocmd` window of the
+`ons2_go2` tmux session in `ons2-go2`); the defaults are the values from the 3 Dec 2026 demo feedback.
 
 ---
 
