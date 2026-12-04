@@ -142,7 +142,7 @@ map, so they can be used by `go F#`.
 | Path | Contents |
 |---|---|
 | `go2/` | `start_odin_remote.sh` / `stop_odin_remote.sh` (create / remove the container `ons2-go2` with the ROS 1 master), `ons2_start.sh` / `ons2_stop.sh` (start / stop ONS2 inside it), `Dockerfile` (image `ons2:go2`), `start_bridge.sh` / `stop_bridge.sh` (optional ROS 1 ↔ ROS 2 bridge, container `odin-bridge`), `fastdds_udp.xml` (for the bridge), `remote_monitor_start.sh` (upstream web monitor on the Go2 host) |
-| `agx/` | `agx_lib.sh` (helpers for the single container `odin-agx`, one process per component, and for the optional container `odin-gpu`), `start_odin_agx.sh` / `stop_odin_agx.sh` (creates the container, starts / stops the Odin1 driver), `start_depth_agx.sh`, `start_yolo_gpu_agx.sh` / `stop_yolo_gpu_agx.sh`, `start_perception_agx.sh` (Florence-2), `florence_service.py`, `florence_cmd_relay.py`, `cam_stream.py` (MJPEG camera view), `fix_odin_usb.sh`, `control_command_agx.yaml`, `odin_depth.launch`, `checklist.example.yaml` (for the Florence command `all`) |
+| `agx/` | `agx_lib.sh` (helpers for the single container `odin-agx`, one process per component, and for the optional container `odin-gpu`), `start_odin_agx.sh` / `stop_odin_agx.sh` (creates the container, starts / stops the Odin1 driver), `start_depth_agx.sh`, `start_yolo_gpu_agx.sh` / `stop_yolo_gpu_agx.sh`, `start_perception_agx.sh` (Florence-2), `florence_service.py`, `florence_cmd_relay.py`, `cam_stream.py` (MJPEG camera view), `fix_odin_usb.sh`, `control_command_agx.yaml`, `odin_depth.launch`, `checklist.example.yaml` (for the Florence command `all`), `start_localiser_agx.sh` / `stop_localiser_agx.sh` and `start_navigator_agx.sh` / `stop_navigator_agx.sh`. These start a localiser or navigator chosen in the Go2 demo, picked by name (contract: dm-voice_robot_demo `docs/GO2_CONTRACT.md` §3c). `merloc/` holds the MERLoc camera-on-splat localiser: service, ROS relay, asset packer and offline replay. Its README has the evidence and the checks to make before the first robot test |
 | `agx/yolo_gpu/` | `yolo_gpu_service.py` (YOLOv5l on the GPU, HTTP on 127.0.0.1), `yolo_detector_gpu.py` (ROS node, same topics as upstream `yolo_detector`), `yolo5_stubs.py` |
 | `agx/yolo_trt/` | `export_onnx.py` (YOLOv5l → ONNX), `yolo_trt_service.py` (same HTTP API as `yolo_gpu_service.py`, TensorRT engine), `compare.py` (PyTorch vs TensorRT on the same images) |
 | `agx/system/` | `odin_watchdog.sh`, `odin_autostart.sh`, `odin_usb_tuning.sh`, their systemd units and the udev rule |
@@ -277,6 +277,8 @@ add processes to it and need the driver running first. Nothing needs to be start
 | `depth` | `start_depth_agx.sh` | `depth.log` |
 | `yolo` | `start_yolo_gpu_agx.sh` | `yolo.log` (the GPU service logs to `~/odin_test/logs/yolo_gpu_service.log`) |
 | `capture`, `relay` | `start_perception_agx.sh` | `capture.log`, `relay.log` |
+| `localiser` | `start_localiser_agx.sh <name> <map>` (MERLoc relay) | `localiser.log`; MERLoc service: `logs/gpu/merloc.log` or `logs/merloc_service.log` |
+| `navigator` | `start_navigator_agx.sh <name>` (via `navigators/<name>/start.sh`) | `navigator.log` |
 
 ```bash
 docker exec odin-agx ls /run/odin                 # processes started (NAME.pid) and wanted (NAME.on)
