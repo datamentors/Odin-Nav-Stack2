@@ -82,6 +82,7 @@ FOLLOW_MANUAL_BACK = 0.08
 FOLLOW_MANUAL_SIDE = 0.10
 FOLLOW_MANUAL_IDLE_M = 0.12
 FOLLOW_MANUAL_IDLE_DEG = 15.0
+FOLLOW_MANUAL_QUIET_S = _env_f("FOLLOW_MANUAL_QUIET_S", 3.0)   # after our last command, motion counts as "not ours"
 BLACKBOX = os.path.join(os.environ.get("GO2_LOG_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "logs")),
                         "follow_blackbox.log")
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -530,10 +531,15 @@ def main():
                     fwd = ddx * math.cos(prev[2]) + ddy * math.sin(prev[2])
                     side = -ddx * math.sin(prev[2]) + ddy * math.cos(prev[2])
                     dyaw = math.degrees(math.atan2(math.sin(ryaw - prev[2]), math.cos(ryaw - prev[2])))
+                    # 4 Dec (robot log 09:56:02): 1.5 s after a hold the Go2 was still coasting (0.19 m in 0.5 s) and
+                    # that was taken for the remote. Quiet now starts 3 s after our last command, and it takes two
+                    # suspicious loops in a row (1 s) to call it a takeover.
                     quiet = (not follow["moving"] and not follow["turning"] and not follow["search_on"]
-                             and time.time() - follow["cmd_at"] > 1.5)   # THEIR search turns the robot too
-                    if (fwd < -FOLLOW_MANUAL_BACK or abs(side) > FOLLOW_MANUAL_SIDE
-                            or (quiet and (abs(fwd) > FOLLOW_MANUAL_IDLE_M or abs(dyaw) > FOLLOW_MANUAL_IDLE_DEG))):
+                             and time.time() - follow["cmd_at"] > FOLLOW_MANUAL_QUIET_S)   # THEIR search turns it too
+                    odd = (fwd < -FOLLOW_MANUAL_BACK or abs(side) > FOLLOW_MANUAL_SIDE
+                           or (quiet and (abs(fwd) > FOLLOW_MANUAL_IDLE_M or abs(dyaw) > FOLLOW_MANUAL_IDLE_DEG)))
+                    follow["odd"] = follow.get("odd", 0) + 1 if odd else 0
+                    if follow["odd"] >= 2:
                         blackbox("FOLLOW MANUAL TAKEOVER: fwd=%.2f side=%.2f dyaw=%.0f quiet=%s robot=(%.2f, %.2f)"
                                  % (fwd, side, dyaw, quiet, rx, ry))
                         stop_all("Remote control detected (the robot moved by itself / backwards / sideways): FOLLOW "
@@ -746,7 +752,7 @@ def main():
                     follow["gen"] += 1
                     follow.update(on=True, cls=o["cls"], x=o["mx"], y=o["my"], seen=time.time(), searching=False,
                                   moving=False, locked=False, turning=False, turned_at=0.0, prev=None,
-                                  cmd_at=time.time(), bearing=0.0, search_on=False)
+                                  cmd_at=time.time(), bearing=0.0, search_on=False, odd=0)
                     blackbox("FOLLOW START %s #%d at map (%.2f, %.2f), %.2f m %s; robot=(%.2f, %.2f)"
                              % (o["cls"], n, o["mx"], o["my"], o["dist"], o["side"], rx, ry))
                     threading.Thread(target=follow_loop, args=(follow["gen"],), daemon=True).start()
