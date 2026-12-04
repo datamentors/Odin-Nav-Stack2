@@ -128,6 +128,9 @@ map, so they can be used by `go F#`.
   withdrawn and the robot turns toward the side the person left by (mission_manager follow search, at most 120°).
   `go N` to a person stops 1.5 m in front of them (objects: 0.8 m). A second `follow N` replaces the running follow;
   a single `go` ends it.
+- **NeuPAN latency compensation** (4 Dec 2026): `smith_predictor.enable: true` in `robots/go2_agx/neupan/config.yaml`.
+  NeuPAN plans in 40-150 ms on the Go2 (0.1 s step) and without it goto and follow weaved: the angular speed swung
+  between +0.6 and -0.6 rad/s every 3-4 s (`follow_blackbox.log`, 4 Dec).
 - **Manual takeover:** if the operator moves the robot with the remote while following, follow stops instead of
   pulling the robot back.
 - **`stop` and `reset`** buttons in the Foxglove layout. `reset` also replaces the latched route, so a restarted
@@ -415,6 +418,7 @@ computer and the AGX, with the same values. The scripts stop with a message whil
 | `GO2_FOLLOW_MAX_BEARING` | `50` | Follow: walking and the person more than this to a side, stop and turn |
 | `GO2_FOLLOW_SEARCH_LIMIT_DEG` | `120` | Follow: when lost, turn toward the side the person left by, at most this far (0 = off) |
 | `GO2_FOLLOW_MASK_RADIUS` | `0.45` | Follow: radius of the follow-target mask sent to NeuPAN |
+| `GO2_FOLLOW_MANUAL_QUIET_S` | `3.0` | Follow: motion this long after the bridge's last command counts as the remote (two loops in a row stop the follow) |
 | `GO2_STANDOFF_GO` / `GO2_STANDOFF_GO_PERSON` | `0.8` / `1.5` | `go N` / `go F1`: stop this far in front of an object / a person |
 
 The `GO2_*` follow and standoff values are read by `yolo_cmd_bridge.py` when it starts (the `yolocmd` window of the
