@@ -43,6 +43,10 @@ RUN python3 -m pip install --no-cache-dir "numpy<2" "scipy<=1.13.0" cvxpy cvxpyl
 # torch pulls a newer setuptools, which breaks Humble's ament_cmake_python (canonicalize_version error with
 # the apt "packaging" 21.3): keep Ubuntu 22.04's setuptools. (Jazzy/Python 3.12 does not need this pin.)
 RUN if [ "${ROS_DISTRO}" = "humble" ]; then python3 -m pip install --no-cache-dir "setuptools==59.6.0"; fi
+# Late layer (keeps the heavy layers above cached; fold into the first apt list on the next full rebuild):
+# the map server the SW01/G1 launchers use, and tkinter, which NeuPAN's gctl imports at load time.
+RUN apt-get update && apt-get install -y --no-install-recommends ros-${ROS_DISTRO}-nav2-map-server python3-tk \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /ons2
 
 FROM deps AS runtime

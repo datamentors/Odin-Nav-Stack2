@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Start/stop the ONS2 navigation stack for the G1 in the ons2-nav Docker image (host network).
+#   scripts/ons2_g1.sh start [--mock-odin] [--map=NAME] [--tilt-deg=N] [--build]
+#   scripts/ons2_g1.sh stop | status | logs [N]
+# The container is named ons2-g1. Everything in it runs on ROS domain 97 on loopback, the bridge starts
+# DISARMED and sends nothing to SONIC. --build (re)builds the workspace first. The real Odin driver is its own
+# container (go2_agx/ros2/driver/start_odin_ros2.sh, ROS_DOMAIN_ID=97).
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+NAME="${ONS2_G1_CONTAINER:-ons2-g1}"
+IMAGE="${ONS2_IMAGE:-ons2-nav:humble-deps}"
+cmd="${1:-}"; shift || true
+
+# Run as the invoking user so the build output in the repo is not root-owned (HOME: colcon/ROS write logs).
+USER_ARGS=(--user "$(id -u):$(id -g)" -e HOME=/tmp)
+# ONS2_CPUSET=0-3 keeps the build/stack on those cores (a robot that also runs other services).
+[[ -n "${ONS2_CPUSET:-}" ]] && USER_ARGS+=(--cpuset-cpus "${ONS2_CPUSET}")
+
+running() { [[ "$(docker inspect -f '{{.State.Running}}' "${NAME}" 2>/dev/null || true)" = "true" ]]; }
+
+case "${cmd}" in
+  start)
+    running && { echo "[ons2_g1] already running (${NAME})"; exit 0; }
+    BUILD=0; ARGS=()
+    for a in "$@"; do [[ "$a" = "--build" ]] && BUILD=1 || ARGS+=("$a"); done
+    docker image inspect "${IMAGE}" >/dev/null 2>&1 || { echo "[ons2_g1][FAIL] no image ${IMAGE} (docker/Dockerfile.ros2-nav)" >&2; exit 1; }
+    if (( BUILD )) || [[ ! -f "${REPO_ROOT}/ros2_ws/install/setup.bash" ]]; then
+      echo "[ons2_g1] building the workspace"
+      docker run --rm --network host "${USER_ARGS[@]}" -v "${REPO_ROOT}":/ons2 "${IMAGE}" bash scripts/ons2_build_ros2.sh
+    fi
+    docker rm -f "${NAME}" >/dev/null 2>&1 || true
+    docker run -d --init --name "${NAME}" --network host --ipc host --stop-signal SIGINT --stop-timeout 20 "${USER_ARGS[@]}" \
+      -e ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-97}" -v "${REPO_ROOT}":/ons2 "${IMAGE}" \
+      bash scripts/ons2_g1_stack.sh "${ARGS[@]}" >/dev/null
+    echo "[ons2_g1] started ${NAME} (${ARGS[*]:-real Odin, mapless}); logs: scripts/ons2_g1.sh logs"
+    ;;
+  stop)
+    docker stop "${NAME}" >/dev/null 2>&1 && echo "[ons2_g1] stopped" || echo "[ons2_g1] not running"
+    docker rm -f "${NAME}" >/dev/null 2>&1 || true
+    ;;
+  status)
+    if running; then echo "running"; else echo "stopped"; exit 1; fi
+    ;;
+  logs)
+    docker logs --tail "${1:-60}" "${NAME}" 2>&1
+    ;;
+  *)
+    echo "usage: $0 start [--mock-odin] [--map=NAME] [--tilt-deg=N] [--build] | stop | status | logs [N]" >&2
+    exit 2
+    ;;
+esac

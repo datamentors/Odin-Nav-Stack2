@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# The ONS2 navigation stack for the G1, run INSIDE the ons2-nav container (repo mounted at /ons2, workspace
+# built with scripts/ons2_build_ros2.sh). Started by scripts/ons2_g1.sh; can also be run by hand:
+#   docker run --rm --network host --ipc host -v "$PWD":/ons2 ons2-nav:humble-deps bash scripts/ons2_g1_stack.sh --mock-odin
+#
+# Starts, in order: [mock Odin] -> map->odom TF (mapless) -> map_server -> ons2_bringup (profile g1: scan chain,
+# level frame, planners, g1_sonic_nav_bridge DISARMED, sends nothing) -> mission_manager -> atomic_move ->
+# robot_pose_publisher -> node_health_monitor (safety gate) -> rosbridge (:9090). The Odin driver is a separate
+# container (go2_agx/ros2/driver/start_odin_ros2.sh) unless --mock-odin.
+#
+#   --mock-odin       simulated Odin (static pose; --tilt-deg N sways the torso) instead of the real driver
+#   --map=NAME        navigation map ros2_ws/src/map_planner/maps/NAME.yaml (default: empty = mapless)
+#   --tilt-deg=N      mock only
+#   --rosbridge-port=N (default 9090)
+set -uo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LOG_DIR="${ONS2_LOG_DIR:-/tmp/ons2_g1}"
+MOCK=0 MAP_NAME="empty" TILT=0 RB_PORT=9090
+for a in "$@"; do
+  case "$a" in
+    --mock-odin) MOCK=1 ;;
+    --map=*) MAP_NAME="${a#--map=}" ;;
+    --tilt-deg=*) TILT="${a#--tilt-deg=}" ;;
+    --rosbridge-port=*) RB_PORT="${a#--rosbridge-port=}" ;;
+    *) echo "[ons2_g1_stack][FAIL] unknown argument $a" >&2; exit 2 ;;
+  esac
+done
+[[ "${MAP_NAME}" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "[ons2_g1_stack][FAIL] bad map name" >&2; exit 2; }
+mkdir -p "${LOG_DIR}"
+
+PROFILE="${REPO_ROOT}/robots/g1/robot.yaml"
+MAP_YAML="${REPO_ROOT}/ros2_ws/src/map_planner/maps/${MAP_NAME}.yaml"
+[[ -f "${MAP_YAML}" ]] || { echo "[ons2_g1_stack][FAIL] map ${MAP_YAML} not found" >&2; exit 2; }
+DISTRO="${ONS2_ROS_DISTRO:-humble}"
+set +u
+source "/opt/ros/${DISTRO}/setup.bash"
+source "${REPO_ROOT}/ros2_ws/install/setup.bash"
+set -u
+# Own domain, off the robot's domain 0 (media gateway, foxglove); loopback only (host network, no LAN traffic).
+export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-97}" ROS_LOCALHOST_ONLY="${ROS_LOCALHOST_ONLY:-1}"
+export PYTHONPATH="${REPO_ROOT}/scripts/lib:${PYTHONPATH:-}"
+
+log() { echo "[ons2_g1_stack] $*"; }
+PIDS=()
+cleanup() {
+  log "stopping"
+  for p in "${PIDS[@]}"; do kill -INT "$p" 2>/dev/null || true; done
+  sleep 3
+  for p in "${PIDS[@]}"; do kill -9 "$p" 2>/dev/null || true; done
+}
+trap cleanup EXIT INT TERM
+start() { local n="$1"; shift; "$@" > "${LOG_DIR}/${n}.log" 2>&1 & PIDS+=("$!"); log "started ${n} (pid $!)"; }
+wait_for() {  # wait_for "<cmd>" "<regex>" <seconds> <what>
+  local end=$((SECONDS + $3))
+  until eval "$1" 2>/dev/null | grep -Eq "$2"; do
+    (( SECONDS < end )) || { log "FAIL: timeout waiting for $4"; exit 1; }
+    sleep 1
+  done
+  log "ok: $4"
+}
+
+LP="$(python3 "${REPO_ROOT}/scripts/lib/robot_profile.py" --local-planner "${PROFILE}")"
+GP="$(python3 "${REPO_ROOT}/scripts/lib/robot_profile.py" --global-planner "${PROFILE}")"
+LP_MODE="$(python3 "${REPO_ROOT}/scripts/lib/robot_profile.py" --local-planner-mode "${PROFILE}" "${LP}")"
+MISSION_ARGS="$(python3 "${REPO_ROOT}/scripts/lib/robot_profile.py" --mission-args "${PROFILE}" "${LP}" "${GP}")"
+NEUPAN_CFG="$(python3 "${REPO_ROOT}/scripts/lib/robot_profile.py" --neupan-config "${PROFILE}")"
+NAV_MODE="replan_periodic"; REPLAN="2.0"
+
+if [[ "${MOCK}" -eq 1 ]]; then
+  start odin python3 "${REPO_ROOT}/ros2_ws/scripts/mock_odin_driver.py" --motion static --tilt-deg "${TILT}"
+  sleep 3
+else
+  log "real Odin: expecting the driver container (odin-ros2-driver) on domain ${ROS_DOMAIN_ID}"
+  wait_for "ros2 topic list" '^/odin1/odometry$' 120 "Odin odometry"
+  # Mapless: no relocalization; an identity map->odom stands in for it (the mock already publishes one)
+  if [[ "${MAP_NAME}" = "empty" ]]; then
+    start map_odom_tf ros2 run tf2_ros static_transform_publisher --x 0 --y 0 --z 0 --qx 0 --qy 0 --qz 0 --qw 1 \
+      --frame-id map --child-frame-id odom
+  fi
+fi
+
+start map_server bash -c "ros2 run nav2_map_server map_server --ros-args -p yaml_filename:=${MAP_YAML} -p topic_name:=map -p frame_id:=map & \
+  sleep 3; until ros2 lifecycle set /map_server configure && ros2 lifecycle set /map_server activate; do sleep 2; done; wait"
+start bringup ros2 launch ons2_bringup bringup.launch.py "profile:=${PROFILE}" "global_planner:=${GP}" "local_planner:=${LP}" \
+  "neupan_config:=${NEUPAN_CFG}" "navigation_mode:=${NAV_MODE}" "periodic_replan_sec:=${REPLAN}"
+wait_for "ros2 topic list" '^/scan_360$' 90 "/scan_360 (sliding_map)"
+wait_for "ros2 node list" '^/g1_sonic_nav_bridge$' 30 "g1_sonic_nav_bridge (disarmed)"
+if [[ "${LP}" = "neupan" ]]; then wait_for "ros2 action list" '^/neupan/nav_path$' 240 "NeuPAN action server"; fi
+# shellcheck disable=SC2086
+start mission ros2 launch mission_manager mission_manager.launch.py "navigation_mode:=${NAV_MODE}" \
+  "periodic_replan_sec:=${REPLAN}" "local_planner:=${LP}" "local_planner_mode:=${LP_MODE}" ${MISSION_ARGS}
+start atomic ros2 launch atomic_move atomic_move.launch.py
+start pose python3 "${REPO_ROOT}/ros2_ws/scripts/robot_pose_publisher.py"
+start health python3 "${REPO_ROOT}/ros2_ws/scripts/node_health_monitor.py"
+start rosbridge ros2 run rosbridge_server rosbridge_websocket --ros-args -p port:="${RB_PORT}" -p max_message_size:=100000000 \
+  -p address:=127.0.0.1
+wait_for "bash -c 'echo > /dev/tcp/127.0.0.1/${RB_PORT} && echo open'" 'open' 60 "rosbridge on 127.0.0.1:${RB_PORT}"
+log "READY (map=${MAP_NAME}, ${GP}+${LP}, domain ${ROS_DOMAIN_ID}); bridge is DISARMED and sends nothing"
+# Stay up while the children live; the first one to die ends the stack (the supervisor restarts it).
+wait -n "${PIDS[@]}"
+log "a process exited: $(for p in "${PIDS[@]}"; do kill -0 "$p" 2>/dev/null || echo -n "$p "; done)"
+exit 1
