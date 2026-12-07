@@ -18,9 +18,11 @@ from robot_profile import (
     global_planner_launch,
     load_profile,
     local_planner_backend,
+    level_frame_name,
     local_planner_launch,
     map_planner_parameters,
     neupan_config_path,
+    neupan_lidar_frame,
     pc_to_scan_parameters,
     sensor_mount_config,
 )
@@ -52,8 +54,19 @@ def _include_profile_nodes(context, *args, **kwargs):
     qz = math.sin(half_yaw)
     qw = math.cos(half_yaw)
 
+    # frames.level (optional): a yaw-only frame at the sensor (level_frame node) that replaces the tilting
+    # odin1_base_link for the scan chain; NeuPAN's frame.lidar must name the same frame.
+    level = level_frame_name(profile)
+    scan_frame = level or 'odin1_base_link'
+    if level:
+        lidar = neupan_lidar_frame(profile)
+        if lidar and lidar != level:
+            raise RuntimeError(
+                f'profile uses level frame {level!r} but its NeuPAN config has frame.lidar {lidar!r}: '
+                'set frame.lidar to the level frame')
+
     pc_params = {
-        'target_frame': 'odin1_base_link',
+        'target_frame': scan_frame,
         'qos_overrides./tf.subscription.reliability': 'best_effort',
         'transform_tolerance': 0.1,
         'angle_min': -0.7853,
@@ -87,7 +100,8 @@ def _include_profile_nodes(context, *args, **kwargs):
         output='screen',
         respawn=True,
         respawn_delay=3.0,
-        parameters=[sliding_map_params_file, footprint_parameters(profile)],
+        parameters=[sliding_map_params_file, footprint_parameters(profile),
+                    {'base_frame': scan_frame}],
     )
 
     gp_backend = global_planner_backend(
@@ -149,7 +163,20 @@ def _include_profile_nodes(context, *args, **kwargs):
             launch_arguments=bridge_launch_arguments(profile, 'ros2').items(),
         ))
 
+    level_actions = []
+    if level:
+        level_actions.append(Node(
+            package='level_frame',
+            executable='level_frame_node',
+            name='level_frame',
+            output='screen',
+            respawn=True,
+            respawn_delay=2.0,
+            parameters=[{'level_frame': level}],
+        ))
+
     return [
+        *level_actions,
         _static_tf_node('imu_to_odin1_base', 'imu', 'odin1_base_link'),
         _static_tf_node(
             'odin1_to_base',
