@@ -9,7 +9,8 @@ frames:
   map: map
   odom: odom
   base: base_link
-  sensor: odin1_base_link   # becomes the yaw-only level frame (odin1_level) once the leveling node exists
+  sensor: odin1_base_link
+  level: odin1_level        # yaw-only frame at the sensor (level_frame node): the scan chain and base_link use it
 
 topics:
   odom: /odin1/odometry
@@ -24,8 +25,9 @@ geometry:
     width: 0.55             # [m] left-right incl. arms and grippers             [measure]
     margin: 0.10
   # base_link = pelvis. Odin on the chest/neck, looking forward: base_link is behind and below it.
+  # parent = the level frame, so base_link does not swing with the torso's roll/pitch.
   sensor_mount:
-    parent: odin1_base_link
+    parent: odin1_level
     child: base_link
     x: -0.10                # [m] [measure]
     y: 0.0

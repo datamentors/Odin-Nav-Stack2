@@ -59,6 +59,25 @@ def sensor_mount_config(profile: dict) -> dict:
     }
 
 
+def level_frame_name(profile: dict) -> str:
+    """Name of the yaw-only level frame (frames.level), or '' when the profile does not use one.
+
+    With a level frame the scan chain (pc_to_scan target_frame, sliding_map base_frame, NeuPAN frame.lidar)
+    and the base_link mount are expressed in it, so a swaying torso does not tilt the 2D scan. ROS 2 only.
+    """
+    return str(profile.get('frames', {}).get('level', '') or '').strip()
+
+
+def neupan_lidar_frame(profile: dict) -> str:
+    """frame.lidar of the profile's NeuPAN config ('' if there is no config or no such key)."""
+    path = neupan_config_path(profile)
+    if not path or not Path(path).is_file():
+        return ''
+    with Path(path).open(encoding='utf-8') as fh:
+        cfg = yaml.safe_load(fh) or {}
+    return str((cfg.get('frame') or {}).get('lidar', '') or '').strip()
+
+
 def footprint_parameters(profile: dict) -> dict:
     fp = profile['geometry']['footprint']
     is_poly = fp['mode'] == 'polygon'

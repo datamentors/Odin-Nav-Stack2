@@ -27,8 +27,11 @@ def _quat_from_yaw(yaw):
 
 class MockOdinDriver(Node):
     def __init__(self, motion: str = "static", hz: float = 10.0,
-                 x0: float = 0.0, y0: float = 0.0, yaw0: float = 0.0, **kwargs):
+                 x0: float = 0.0, y0: float = 0.0, yaw0: float = 0.0,
+                 tilt_deg: float = 0.0, tilt_hz: float = 1.0, **kwargs):
         super().__init__("mock_odin_driver", **kwargs)
+        self.tilt = math.radians(float(tilt_deg))   # torso sway of a walking robot (roll/pitch of imu)
+        self.tilt_hz = float(tilt_hz)
         self.motion = motion
         self.x0 = float(x0)
         self.y0 = float(y0)
@@ -50,7 +53,21 @@ class MockOdinDriver(Node):
             return self.x0 + math.cos(th) - 1.0, self.y0 + math.sin(th), th
         return self.x0, self.y0, self.yaw0
 
-    def _tf(self, stamp, parent, child, x, y, z, yaw):
+    def _quat(self, t, yaw):
+        """Orientation of the imu: yaw plus (optional) pitch/roll sway, R = Rz(yaw) Ry(pitch) Rx(roll)."""
+        if self.tilt == 0.0:
+            return _quat_from_yaw(yaw)
+        ph = 2.0 * math.pi * self.tilt_hz * t
+        pitch, roll = self.tilt * math.sin(ph), 0.6 * self.tilt * math.cos(ph)
+        cy, sy = math.cos(yaw / 2), math.sin(yaw / 2)
+        cp, sp = math.cos(pitch / 2), math.sin(pitch / 2)
+        cr, sr = math.cos(roll / 2), math.sin(roll / 2)
+        return (cy * cp * sr - sy * sp * cr,
+                cy * sp * cr + sy * cp * sr,
+                sy * cp * cr - cy * sp * sr,
+                cy * cp * cr + sy * sp * sr)
+
+    def _tf(self, stamp, parent, child, x, y, z, yaw, quat=None):
         t = TransformStamped()
         t.header.stamp = stamp
         t.header.frame_id = parent
@@ -58,7 +75,7 @@ class MockOdinDriver(Node):
         t.transform.translation.x = float(x)
         t.transform.translation.y = float(y)
         t.transform.translation.z = float(z)
-        qx, qy, qz, qw = _quat_from_yaw(yaw)
+        qx, qy, qz, qw = quat if quat is not None else _quat_from_yaw(yaw)
         t.transform.rotation.x = qx
         t.transform.rotation.y = qy
         t.transform.rotation.z = qz
@@ -75,7 +92,7 @@ class MockOdinDriver(Node):
         stamp = now.to_msg()
 
         self.tf_broadcaster.sendTransform([
-            self._tf(stamp, "odom", "imu", x, y, 0.0, yaw),
+            self._tf(stamp, "odom", "imu", x, y, 0.0, yaw, quat=self._quat(t, yaw)),
             self._tf(stamp, "odom", "map", 0.0, 0.0, 0.0, 0.0),
             self._tf(stamp, "imu", "lidar", 0.0, 0.0, 0.0, 0.0),
             self._tf(stamp, "odom", "camera_0", x, y, 0.0, yaw),
@@ -87,7 +104,7 @@ class MockOdinDriver(Node):
         od.child_frame_id = "imu"
         od.pose.pose.position.x = x
         od.pose.pose.position.y = y
-        qx, qy, qz, qw = _quat_from_yaw(yaw)
+        qx, qy, qz, qw = self._quat(t, yaw)
         od.pose.pose.orientation.x = qx
         od.pose.pose.orientation.y = qy
         od.pose.pose.orientation.z = qz
@@ -121,10 +138,12 @@ def main():
     ap.add_argument("--x", type=float, default=0.0, help="Initial robot X in map frame")
     ap.add_argument("--y", type=float, default=0.0, help="Initial robot Y in map frame")
     ap.add_argument("--yaw-deg", type=float, default=0.0, help="Initial robot yaw in degrees")
+    ap.add_argument("--tilt-deg", type=float, default=0.0, help="Torso sway amplitude (pitch; roll 0.6x), degrees")
+    ap.add_argument("--tilt-hz", type=float, default=1.0, help="Torso sway frequency")
     args, _ = ap.parse_known_args()
     rclpy.init()
     node = MockOdinDriver(motion=args.motion, hz=args.hz, x0=args.x, y0=args.y,
-                          yaw0=math.radians(args.yaw_deg))
+                          yaw0=math.radians(args.yaw_deg), tilt_deg=args.tilt_deg, tilt_hz=args.tilt_hz)
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

@@ -22,7 +22,7 @@ include_initial_path_direction: False
 frame:
   map: "map"
   base: "base_link"
-  lidar: "odin1_base_link"
+  lidar: "odin1_level"   # the profile's level frame (frames.level); bringup checks they match
 
 
 topic:

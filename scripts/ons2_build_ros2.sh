@@ -10,6 +10,7 @@ DISTRO="${ONS2_ROS_DISTRO:-jazzy}"
 [[ -f "/opt/ros/${DISTRO}/setup.bash" ]] || { echo "[ons2_build_ros2][FAIL] ROS 2 ${DISTRO} not found" >&2; exit 1; }
 
 DEFAULT_PKGS="nav_interfaces atomic_move map_planner mission_manager sliding_map neupan_ros ons2_bringup pointcloud_saver"
+[[ -d "${REPO_ROOT}/ros2_ws/src/level_frame" ]] && DEFAULT_PKGS+=" level_frame"
 [[ -d "${REPO_ROOT}/ros2_ws/src/g1_sonic_nav_bridge" ]] && DEFAULT_PKGS+=" g1_sonic_nav_bridge"
 PKGS="${ONS2_ROS2_PACKAGES:-${DEFAULT_PKGS}}"
 
