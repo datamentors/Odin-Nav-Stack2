@@ -23,7 +23,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     NEUPAN_UPSTREAM_ROS_FILE=/ons2/NeuPAN/neupan/ros/neupan_ros.py \
     PYTHONPATH=/ons2/scripts/lib
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      build-essential cmake git tmux curl python3-pip python3-yaml python3-websocket libzmq3-dev \
+      build-essential cmake git tmux curl libeigen3-dev python3-pip python3-yaml python3-websocket libzmq3-dev \
       ros-${ROS_DISTRO}-tf2-ros ros-${ROS_DISTRO}-tf2-geometry-msgs ros-${ROS_DISTRO}-tf2-sensor-msgs \
       ros-${ROS_DISTRO}-pcl-ros ros-${ROS_DISTRO}-pcl-conversions ros-${ROS_DISTRO}-cv-bridge \
       ros-${ROS_DISTRO}-image-transport ros-${ROS_DISTRO}-message-filters \
@@ -33,6 +33,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ros-${ROS_DISTRO}-rclcpp-action ros-${ROS_DISTRO}-rosidl-default-generators \
       ros-${ROS_DISTRO}-rosidl-default-runtime ros-${ROS_DISTRO}-ament-cmake-gtest \
     && rm -rf /var/lib/apt/lists/*
+# diffcp (a cvxpylayers dependency) has no arm64 wheel and builds from source with scikit-build-core, which
+# needs a newer "packaging" than Ubuntu 22.04's 21.3.
+RUN python3 -m pip install --no-cache-dir -U pip "packaging>=23.2" wheel
 # NeuPAN (CPU): the pins follow NeuPAN/pyproject.toml; numpy<2 for the ROS Python packages.
 RUN python3 -m pip install --no-cache-dir "numpy<2" "scipy<=1.13.0" cvxpy cvxpylayers ecos matplotlib rich \
       pyyaml scikit-learn loguru dill colorama "gctl==1.2" torch \

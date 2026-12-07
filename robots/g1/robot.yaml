@@ -1,0 +1,88 @@
+# Unitree G1 (humanoid) + Odin1, ROS 2 only. Every number below is a FIRST GUESS to be measured/tuned on the
+# robot (docs/usage/G1_ODIN_INTEGRATION_PLAN.md): items marked [measure] come from the real mount/body,
+# items marked [tune] from gantry/floor tests. SONIC walks in SLOW_WALK only (>= 0.2 m/s).
+schema_version: 1
+name: g1
+display_name: Unitree G1 (SONIC)
+
+frames:
+  map: map
+  odom: odom
+  base: base_link
+  sensor: odin1_base_link   # becomes the yaw-only level frame (odin1_level) once the leveling node exists
+
+topics:
+  odom: /odin1/odometry
+  scan: /scan
+  scan_360: /scan_360
+  cmd_vel: /cmd_vel
+
+geometry:
+  footprint:
+    mode: polygon
+    length: 0.30            # [m] front-back incl. arm swing in planner mode   [measure]
+    width: 0.55             # [m] left-right incl. arms and grippers             [measure]
+    margin: 0.10
+  # base_link = pelvis. Odin on the chest/neck, looking forward: base_link is behind and below it.
+  sensor_mount:
+    parent: odin1_base_link
+    child: base_link
+    x: -0.10                # [m] [measure]
+    y: 0.0
+    z: -0.60                # [m] pelvis is ~0.6 m below the sensor [measure]
+    yaw: 0.0
+  supports_strafe: true     # SLOW_WALK strafes (|vy| <= 0.3 m/s in the bridge)
+
+bridge:
+  common:
+    cmd_vel_topic: /cmd_vel
+    max_linear_vel: 0.40
+    max_angular_vel: 0.80
+    cmd_vel_timeout: 0.25
+  ros2:
+    package: g1_sonic_nav_bridge
+    launch: g1_sonic_nav_bridge.launch.py
+    cmd_vel_topic: /cmd_vel
+
+navigation:
+  inflation_radius: 0.25
+  obstacle_cost_safe_distance: 0.50
+  obstacle_cost_weight: 3.0
+  line_of_sight_safe_distance: 0.35
+  smoothing_iterations: 20
+  smoothing_max_deviation_m: 0.20
+  # Height slice relative to the sensor frame: from ~15 cm above the floor up to just above the sensor
+  # (the Odin sits ~1 m above the floor)                                                  [measure]
+  min_height: -0.85
+  max_height: 0.10
+  local_planner: neupan
+  navigation_mode: replan_periodic
+  periodic_replan_sec: 2.0
+
+mission:
+  enable_alignment: true
+  angular_tolerance: 0.3491
+  route_segment_enable: true
+  route_segment_length_m: 10.0
+  route_segment_overlap_m: 3.0
+
+global_planner:
+  backend: map_planner
+  backends:
+    map_planner:
+      plan_service: /map_planner/plan
+
+local_planner:
+  backend: neupan
+  backends:
+    neupan:
+      interface:
+        mode: action
+        path_topic: /initial_path
+        scan_topic: /scan
+        odom_topic: /odin1/odometry
+        cmd_vel_topic: /cmd_vel
+        nav_path_action: /neupan/nav_path
+        stop_topic: /neupan/stop
+      config: neupan/config.yaml
+      planner: neupan/planner.yaml
