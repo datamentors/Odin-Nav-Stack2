@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.8)
+project(g1_sonic_nav_bridge)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(std_msgs REQUIRED)
+find_package(std_srvs REQUIRED)
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+  pkg_check_modules(ZMQ QUIET IMPORTED_TARGET libzmq)
+endif()
+
+# ROS-free logic (wire format + navigation core + sinks), shared by the node and the unit tests.
+add_library(g1_sonic_nav_core STATIC src/wire.cpp src/nav_core.cpp src/zmq_sink.cpp)
+target_include_directories(g1_sonic_nav_core PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+set_target_properties(g1_sonic_nav_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(ZMQ_FOUND)
+  message(STATUS "g1_sonic_nav_bridge: libzmq found: ZMQ sinks enabled")
+  target_compile_definitions(g1_sonic_nav_core PUBLIC G1_NAV_HAVE_ZMQ)
+  target_link_libraries(g1_sonic_nav_core PUBLIC PkgConfig::ZMQ)
+else()
+  message(WARNING "g1_sonic_nav_bridge: libzmq not found: only the 'none' sink is available")
+endif()
+
+add_executable(g1_sonic_nav_bridge src/bridge_node.cpp)
+target_link_libraries(g1_sonic_nav_bridge g1_sonic_nav_core)
+ament_target_dependencies(g1_sonic_nav_bridge rclcpp geometry_msgs nav_msgs std_msgs std_srvs)
+install(TARGETS g1_sonic_nav_bridge DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_wire test/test_wire.cpp)
+  target_link_libraries(test_wire g1_sonic_nav_core)
+  ament_add_gtest(test_nav_core test/test_nav_core.cpp)
+  target_link_libraries(test_nav_core g1_sonic_nav_core)
+endif()
+
+ament_package()
