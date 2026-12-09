@@ -6,7 +6,7 @@
 # Starts, in order: [mock Odin] -> map->odom TF (mapless) -> map_server -> ons2_bringup (profile g1: scan chain,
 # level frame, planners, g1_sonic_nav_bridge DISARMED, sends nothing) -> mission_manager -> atomic_move ->
 # robot_pose_publisher -> node_health_monitor (safety gate) -> rosbridge (:9090). The Odin driver is a separate
-# container (go2_agx/ros2/driver/start_odin_ros2.sh) unless --mock-odin.
+# container (scripts/ons2_g1_odin.sh start) unless --mock-odin.
 #
 #   --mock-odin       simulated Odin (static pose; --tilt-deg N sways the torso) instead of the real driver
 #   --map=NAME        navigation map ros2_ws/src/map_planner/maps/NAME.yaml (default: empty = mapless)
@@ -38,7 +38,10 @@ source "/opt/ros/${DISTRO}/setup.bash"
 source "${REPO_ROOT}/ros2_ws/install/setup.bash"
 set -u
 # Own domain, off the robot's domain 0 (media gateway, foxglove); loopback only (host network, no LAN traffic).
-export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-97}" ROS_LOCALHOST_ONLY="${ROS_LOCALHOST_ONLY:-1}"
+# The ons2-nav image defaults to ROS_LOCALHOST_ONLY=0, which must not leak in: the Odin driver container is loopback-only,
+# and a stack on all interfaces only half-discovers it (/odin1/* topics invisible, /scan_360 never appears). Override with
+# ONS2_ROS_LOCALHOST_ONLY=0 only if the driver also runs that way.
+export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-97}" ROS_LOCALHOST_ONLY="${ONS2_ROS_LOCALHOST_ONLY:-1}"
 export PYTHONPATH="${REPO_ROOT}/scripts/lib:${PYTHONPATH:-}"
 
 log() { echo "[ons2_g1_stack] $*"; }

@@ -4,7 +4,7 @@
 #   scripts/ons2_g1.sh stop | status | logs [N]
 # The container is named ons2-g1. Everything in it runs on ROS domain 97 on loopback, the bridge starts
 # DISARMED and sends nothing to SONIC. --build (re)builds the workspace first. The real Odin driver is its own
-# container (go2_agx/ros2/driver/start_odin_ros2.sh, ROS_DOMAIN_ID=97).
+# container (scripts/ons2_g1_odin.sh start, ROS_DOMAIN_ID=97).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

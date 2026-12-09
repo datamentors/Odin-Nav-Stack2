@@ -24,7 +24,10 @@ geometry:
     length: 0.30            # [m] front-back incl. arm swing in planner mode   [measure]
     width: 0.55             # [m] left-right incl. arms and grippers             [measure]
     margin: 0.10
-  # base_link = pelvis. Odin on the chest/neck, looking forward: base_link is behind and below it.
+  # base_link = pelvis. Odin on the neck, upright, looking forward: base_link is behind and below it.
+  # Estimates accepted on 2026-12-09, not yet tape-measured: pelvis 0.78 m and Odin 1.38 m above the floor, Odin 0.10 m
+  # in front of the pelvis; IMU shows it level (pitch -1.6 deg, roll 0.8 deg). Yaw 0 still has to be verified
+  # (docs/usage/G1_ODIN_INTEGRATION_PLAN.md section 12).
   # parent = the level frame, so base_link does not swing with the torso's roll/pitch.
   sensor_mount:
     parent: odin1_level
