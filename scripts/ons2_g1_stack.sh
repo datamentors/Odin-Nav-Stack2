@@ -100,7 +100,7 @@ start rosbridge ros2 run rosbridge_server rosbridge_websocket --ros-args -p port
   -p address:=127.0.0.1
 wait_for "bash -c 'echo > /dev/tcp/127.0.0.1/${RB_PORT} && echo open'" 'open' 60 "rosbridge on 127.0.0.1:${RB_PORT}"
 log "READY (map=${MAP_NAME}, ${GP}+${LP}, domain ${ROS_DOMAIN_ID}); bridge is DISARMED and sends nothing"
-# Stay up while the children live; the first one to die ends the stack (the supervisor restarts it).
+# Stay up while the children live; the first one to die ends the stack (nothing restarts it yet).
 wait -n "${PIDS[@]}"
 log "a process exited: $(for p in "${PIDS[@]}"; do kill -0 "$p" 2>/dev/null || echo -n "$p "; done)"
 exit 1

@@ -68,7 +68,7 @@ from robot_profile import load_profile, level_frame_name
 print(level_frame_name(load_profile('${PROFILE}')))")"
 if [[ -n "${LEVEL}" ]]; then
   wait_for "ros2 node list" '^/level_frame$' 30 "level_frame node"
-  # The sensor frame sways (SMOKE_TILT_DEG, default 5 deg in this check) but the level frame must not.
+  # The sensor frame sways (SMOKE_TILT_DEG, default 0 = no tilt) but the level frame must not.
   python3 "${REPO_ROOT}/ros2_ws/scripts/check_level_frame.py" --level "${LEVEL}" \
     --expect-tilt "${SMOKE_TILT_DEG:-0}" > "${LOG_DIR}/level_check.log" 2>&1 || fail "level frame check"
   tail -n 3 "${LOG_DIR}/level_check.log"
