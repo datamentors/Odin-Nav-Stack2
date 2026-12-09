@@ -113,11 +113,17 @@ def bridge_launch_file(profile: dict, runtime: str = 'ros2') -> tuple:
     return str(cfg.get('package', '')).strip(), str(cfg.get('launch', '')).strip()
 
 
-def bridge_launch_arguments(profile: dict, runtime: str = 'ros2') -> dict:
+def bridge_launch_arguments(profile: dict, runtime: str = 'ros2', output: bool = False) -> dict:
+    """Launch arguments of the chassis bridge. `output` is never read from the profile: only an explicit request
+    (the launcher's ONS2_G1_ENABLE_OUTPUT=1) lets a bridge send to the robot (enable_output, sink, endpoint)."""
     bridge = profile.get('bridge', {})
-    topic = bridge.get(runtime, {}).get(
-        'cmd_vel_topic', bridge.get('common', {}).get('cmd_vel_topic'))
-    return {'cmd_vel_topic': str(topic)} if topic else {}
+    cfg = bridge.get(runtime, {})
+    topic = cfg.get('cmd_vel_topic', bridge.get('common', {}).get('cmd_vel_topic'))
+    args = {'cmd_vel_topic': str(topic)} if topic else {}
+    if output:
+        args.update(enable_output='true', sink=str(cfg.get('sink', 'zmq_push')),
+                    endpoint=str(cfg.get('endpoint', 'tcp://127.0.0.1:5560')))
+    return args
 
 
 def mission_interface_arguments(profile: dict, lp_backend: str = '', gp_backend: str = '') -> dict:
