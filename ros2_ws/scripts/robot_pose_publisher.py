@@ -4,18 +4,13 @@
 ONS2 has no single "where am I on the map" topic: the pose is the TF chain map -> odom -> ... -> base_link
 (map -> odom comes from Odin's relocalization, or an identity transform in mapless mode). Clients that cannot
 use TF (the G1 supervisor through rosbridge) read /robot_pose instead. Nothing is published while the TF is
-missing, so a stale pose never looks like a fresh one; the stamp is the TF's own time.
+missing; the stamp is the TF's own time, so a consumer that wants to detect a stalled driver must check the
+stamp's age (the latest transform keeps being republished after the driver stops).
 """
-import math
-
 import rclpy
 from geometry_msgs.msg import PoseStamped
 from rclpy.node import Node
 from tf2_ros import Buffer, TransformListener
-
-
-def yaw_of(q) -> float:
-    return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
 
 
 class RobotPosePublisher(Node):

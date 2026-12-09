@@ -44,7 +44,7 @@ run_container() {
   docker run -d --init --name "${NAME}" --network host --ipc host --stop-signal SIGINT --stop-timeout 15 "${usb[@]}" \
     -v "${CONFIG}":${SRC}:ro -v "${CONFIG}":${SHARE}:ro -v "${MAPS}":/opt/odin/maps/relocalization:ro \
     -v "${HERE}/odin1_headless.launch.py":/odin1_headless.launch.py:ro \
-    -e ROS_DOMAIN_ID="${DOMAIN}" -e ROS_LOCALHOST_ONLY=1 \
+    -e ROS_DOMAIN_ID="${DOMAIN}" -e ROS_LOCALHOST_ONLY="${ONS2_ROS_LOCALHOST_ONLY:-1}" \
     "${IMAGE}" bash -c "source /opt/ros/humble/setup.bash && source /ws/install/setup.bash && exec ros2 launch /odin1_headless.launch.py" >/dev/null
 }
 
