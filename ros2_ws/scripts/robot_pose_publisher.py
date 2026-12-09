@@ -4,8 +4,9 @@
 ONS2 has no single "where am I on the map" topic: the pose is the TF chain map -> odom -> ... -> base_link
 (map -> odom comes from Odin's relocalization, or an identity transform in mapless mode). Clients that cannot
 use TF (the G1 supervisor through rosbridge) read /robot_pose instead. Nothing is published while the TF is
-missing; the stamp is the TF's own time, so a consumer that wants to detect a stalled driver must check the
-stamp's age (the latest transform keeps being republished after the driver stops).
+missing or older than `max_age_s` (the latest transform stays in the buffer after the driver dies, so without
+this check a dead driver would look alive); the stamp is the TF's own time. Needs the driver's stamps on the
+host clock (G1: `use_host_ros_time: 1`).
 """
 import rclpy
 from geometry_msgs.msg import PoseStamped
@@ -19,6 +20,7 @@ class RobotPosePublisher(Node):
         self.map_frame = self.declare_parameter("map_frame", "map").value
         self.base_frame = self.declare_parameter("base_frame", "base_link").value
         rate = float(self.declare_parameter("rate_hz", 5.0).value)
+        self.max_age = float(self.declare_parameter("max_age_s", 3.0).value)
         self.buffer = Buffer()
         self.listener = TransformListener(self.buffer, self)
         self.pub = self.create_publisher(PoseStamped, "/robot_pose", 1)
@@ -28,6 +30,12 @@ class RobotPosePublisher(Node):
         try:
             t = self.buffer.lookup_transform(self.map_frame, self.base_frame, rclpy.time.Time())
         except Exception:  # no map -> base_link yet (not relocalized, or the stack is still starting)
+            return
+        age = (self.get_clock().now() - rclpy.time.Time.from_msg(t.header.stamp)).nanoseconds / 1e9
+        if age > self.max_age:
+            self.get_logger().warning(
+                f"{self.map_frame} -> {self.base_frame} is {age:.1f} s old: not publishing (driver down, or its clock "
+                "is not the host clock: use_host_ros_time)", throttle_duration_sec=5.0)
             return
         msg = PoseStamped()
         msg.header.stamp = t.header.stamp
