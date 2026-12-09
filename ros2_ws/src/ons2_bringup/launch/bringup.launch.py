@@ -160,7 +160,8 @@ def _include_profile_nodes(context, *args, **kwargs):
         planner_actions.append(IncludeLaunchDescription(
             PythonLaunchDescriptionSource(os.path.join(
                 get_package_share_directory(bridge_pkg), 'launch', bridge_launch)),
-            launch_arguments=bridge_launch_arguments(profile, 'ros2').items(),
+            launch_arguments=bridge_launch_arguments(
+                profile, 'ros2', LaunchConfiguration('bridge_output').perform(context).strip().lower() == 'true').items(),
         ))
 
     level_actions = []
@@ -230,6 +231,9 @@ def generate_launch_description():
     declare_navigation_mode = DeclareLaunchArgument(
         'navigation_mode', default_value='replan_periodic',
         description='NeuPAN/mission navigation mode')
+    declare_bridge_output = DeclareLaunchArgument(
+        'bridge_output', default_value='false',
+        description='true = the chassis bridge really sends to the robot (default: it only counts frames)')
     declare_periodic = DeclareLaunchArgument(
         'periodic_replan_sec', default_value='2.0',
         description='Periodic replan interval in seconds')
@@ -248,6 +252,7 @@ def generate_launch_description():
 
     return LaunchDescription([
         declare_profile,
+        declare_bridge_output,
         declare_global_planner,
         declare_local_planner,
         declare_neupan_config,

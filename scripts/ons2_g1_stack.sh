@@ -12,6 +12,7 @@
 #   --map=NAME        navigation map ros2_ws/src/map_planner/maps/NAME.yaml (default: empty = mapless)
 #   --tilt-deg=N      mock only
 #   --rosbridge-port=N (default 9090)
+# ONS2_G1_ENABLE_OUTPUT=1 lets the bridge send planner frames to the robot (motion server relay) once armed; default: it only counts.
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -69,6 +70,8 @@ LP_MODE="$(python3 "${REPO_ROOT}/scripts/lib/robot_profile.py" --local-planner-m
 MISSION_ARGS="$(python3 "${REPO_ROOT}/scripts/lib/robot_profile.py" --mission-args "${PROFILE}" "${LP}" "${GP}")"
 NEUPAN_CFG="$(python3 "${REPO_ROOT}/scripts/lib/robot_profile.py" --neupan-config "${PROFILE}")"
 NAV_MODE="replan_periodic"; REPLAN="2.0"
+# The bridge only counts frames unless this is asked for explicitly (and then it still starts DISARMED).
+BRIDGE_OUTPUT=false; [[ "${ONS2_G1_ENABLE_OUTPUT:-0}" = 1 ]] && BRIDGE_OUTPUT=true
 
 if [[ "${MOCK}" -eq 1 ]]; then
   start odin python3 "${REPO_ROOT}/ros2_ws/scripts/mock_odin_driver.py" --motion static --tilt-deg "${TILT}"
@@ -90,7 +93,7 @@ fi
 start map_server bash -c "ros2 run nav2_map_server map_server --ros-args -p yaml_filename:=${MAP_YAML} -p topic_name:=map -p frame_id:=map & \
   sleep 3; until ros2 lifecycle set /map_server configure && ros2 lifecycle set /map_server activate; do sleep 2; done; wait"
 start bringup ros2 launch ons2_bringup bringup.launch.py "profile:=${PROFILE}" "global_planner:=${GP}" "local_planner:=${LP}" \
-  "neupan_config:=${NEUPAN_CFG}" "navigation_mode:=${NAV_MODE}" "periodic_replan_sec:=${REPLAN}"
+  "neupan_config:=${NEUPAN_CFG}" "navigation_mode:=${NAV_MODE}" "periodic_replan_sec:=${REPLAN}" "bridge_output:=${BRIDGE_OUTPUT}"
 wait_for "ros2 topic list" '^/scan_360$' 90 "/scan_360 (sliding_map)"
 wait_for "ros2 node list" '^/g1_sonic_nav_bridge$' 30 "g1_sonic_nav_bridge (disarmed)"
 if [[ "${LP}" = "neupan" ]]; then wait_for "ros2 action list" '^/neupan/nav_path$' 240 "NeuPAN action server"; fi
@@ -103,7 +106,11 @@ start health python3 "${REPO_ROOT}/ros2_ws/scripts/node_health_monitor.py"
 start rosbridge ros2 run rosbridge_server rosbridge_websocket --ros-args -p port:="${RB_PORT}" -p max_message_size:=100000000 \
   -p address:=127.0.0.1
 wait_for "bash -c 'echo > /dev/tcp/127.0.0.1/${RB_PORT} && echo open'" 'open' 60 "rosbridge on 127.0.0.1:${RB_PORT}"
-log "READY (map=${MAP_NAME}, ${GP}+${LP}, domain ${ROS_DOMAIN_ID}); bridge is DISARMED and sends nothing"
+if [[ "${BRIDGE_OUTPUT}" = true ]]; then
+  log "READY (map=${MAP_NAME}, ${GP}+${LP}, domain ${ROS_DOMAIN_ID}); bridge is DISARMED, but its OUTPUT IS ENABLED: once armed it sends walking commands to the robot"
+else
+  log "READY (map=${MAP_NAME}, ${GP}+${LP}, domain ${ROS_DOMAIN_ID}); bridge is DISARMED and sends nothing"
+fi
 # Stay up while the children live; the first one to die ends the stack (nothing restarts it yet).
 wait -n "${PIDS[@]}"
 log "a process exited: $(for p in "${PIDS[@]}"; do kill -0 "$p" 2>/dev/null || echo -n "$p "; done)"

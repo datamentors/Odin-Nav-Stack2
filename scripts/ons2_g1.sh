@@ -32,7 +32,7 @@ case "${cmd}" in
     fi
     docker rm -f "${NAME}" >/dev/null 2>&1 || true
     docker run -d --init --name "${NAME}" --network host --ipc host --stop-signal SIGINT --stop-timeout 20 "${USER_ARGS[@]}" \
-      -e ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-97}" -e ROS_LOCALHOST_ONLY="${ONS2_ROS_LOCALHOST_ONLY:-1}" -v "${REPO_ROOT}":/ons2 "${IMAGE}" \
+      -e ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-97}" -e ROS_LOCALHOST_ONLY="${ONS2_ROS_LOCALHOST_ONLY:-1}" -e ONS2_G1_ENABLE_OUTPUT="${ONS2_G1_ENABLE_OUTPUT:-0}" -v "${REPO_ROOT}":/ons2 "${IMAGE}" \
       bash scripts/ons2_g1_stack.sh "${ARGS[@]}" >/dev/null
     echo "[ons2_g1] started ${NAME} (${ARGS[*]:-real Odin, mapless}); logs: scripts/ons2_g1.sh logs"
     ;;
