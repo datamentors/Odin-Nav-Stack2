@@ -16,11 +16,12 @@ register_keys:
   streamctrl: 1           # 0: off; 1: on
 
   # original rgb data in jpeg format from device
-  sendrgbcompressed: 0    # 0: off; 1: on
+  sendrgbcompressed: 1    # 0: off; 1: on  (G1: on, for viewing in Foxglove; ONS2 itself does not need images)
 
   # RGB data, decoded from original jpeg data from device, bgr8 format
   # Processed on host device
-  sendrgb: 0              # 0: off; 1: on
+  sendrgb: 1              # 0: off; 1: on  (G1: the driver only starts the camera stream when this is 1; it then also publishes
+                          # the decoded /odin1/image, which is large, and the compressed JPEG on /odin1/image/compressed)
 
   # undistort rgb image processed from decoded rgb data.
   # depends on sendrgb. related camera parameters can be found in ws/src/odin_ros_driver/config/calib.yaml
