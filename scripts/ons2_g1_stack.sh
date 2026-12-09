@@ -3,7 +3,7 @@
 # built with scripts/ons2_build_ros2.sh). Started by scripts/ons2_g1.sh; can also be run by hand:
 #   docker run --rm --network host --ipc host -v "$PWD":/ons2 ons2-nav:humble-deps bash scripts/ons2_g1_stack.sh --mock-odin
 #
-# Starts, in order: [mock Odin] -> map->odom TF (mapless) -> map_server -> ons2_bringup (profile g1: scan chain,
+# Starts, in order: [mock Odin] -> map->odom TF (mapless; with --map it waits for the driver's relocalization TF) -> map_server -> ons2_bringup (profile g1: scan chain,
 # level frame, planners, g1_sonic_nav_bridge DISARMED, sends nothing) -> mission_manager -> atomic_move ->
 # robot_pose_publisher -> node_health_monitor (safety gate) -> rosbridge (:9090). The Odin driver is a separate
 # container (scripts/ons2_g1_odin.sh start) unless --mock-odin.
@@ -80,6 +80,10 @@ else
   if [[ "${MAP_NAME}" = "empty" ]]; then
     start map_odom_tf ros2 run tf2_ros static_transform_publisher --x 0 --y 0 --z 0 --qx 0 --qy 0 --qz 0 --qw 1 \
       --frame-id map --child-frame-id odom
+  else
+    # Relocalized: the driver publishes map->odom itself once it recognises the place (scripts/ons2_g1_odin.sh start --map=NAME)
+    log "map ${MAP_NAME}: waiting for TF map->odom from the Odin driver (it must run with --map=${MAP_NAME}, inside the mapped area)"
+    wait_for "bash -c 'o=\$(timeout 4 ros2 run tf2_ros tf2_echo map odom 2>&1); echo \"\$o\"'" 'At time' 150 "TF map->odom (relocalization)"
   fi
 fi
 
