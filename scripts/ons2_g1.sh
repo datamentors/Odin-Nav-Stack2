@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Start/stop the ONS2 navigation stack for the G1 in the ons2-nav Docker image (host network).
 #   scripts/ons2_g1.sh start [--mock-odin] [--map=NAME] [--tilt-deg=N] [--build]
+#   With --map=NAME the Odin driver must be relocalizing on the same map first: ODIN_MAPS=<folder of NAME.bin> scripts/ons2_g1_odin.sh start --map=NAME
 #   scripts/ons2_g1.sh stop | status | logs [N]
 # The container is named ons2-g1. Everything in it runs on ROS domain 97 on loopback, the bridge starts
 # DISARMED and sends nothing to SONIC. --build (re)builds the workspace first. The real Odin driver is its own
