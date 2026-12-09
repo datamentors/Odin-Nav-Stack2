@@ -1842,9 +1842,9 @@ class neupan_core:
             ps = PoseStamped()
             ps.header.frame_id = self.config["frame"]["map"]
 
-            ps.pose.position.x = point[0, 0]
-            ps.pose.position.y = point[1, 0]
-            ps.pose.orientation = self.yaw_to_quat(point[2, 0])
+            ps.pose.position.x = float(point[0, 0])
+            ps.pose.position.y = float(point[1, 0])
+            ps.pose.orientation = self.yaw_to_quat(float(point[2, 0]))
 
             path.poses.append(ps)
 
@@ -1855,8 +1855,8 @@ class neupan_core:
         if vel is None:
             return Twist()
 
-        speed = vel[0, 0]
-        steer = vel[1, 0]
+        speed = float(vel[0, 0])
+        steer = float(vel[1, 0])
 
         if self.stop or self.arrive:
             # print('stop flag true')
@@ -1898,8 +1898,8 @@ class neupan_core:
 
                 marker.id = index
                 marker.type = 1
-                marker.pose.position.x = point[0]
-                marker.pose.position.y = point[1]
+                marker.pose.position.x = float(point[0])
+                marker.pose.position.y = float(point[1])
                 marker.pose.position.z = 0.3
                 marker.pose.orientation = Quaternion()
 
@@ -1933,8 +1933,8 @@ class neupan_core:
 
                 marker.id = index
                 marker.type = 1
-                marker.pose.position.x = point[0]
-                marker.pose.position.y = point[1]
+                marker.pose.position.x = float(point[0])
+                marker.pose.position.y = float(point[1])
                 marker.pose.position.z = 0.3
                 marker.pose.orientation = Quaternion()
 
@@ -1981,7 +1981,7 @@ class neupan_core:
 
             marker.pose.position.x = marker_x
             marker.pose.position.y = marker_y
-            marker.pose.position.z = 0
+            marker.pose.position.z = 0.0
             marker.pose.orientation = self.yaw_to_quat(self.robot_state[2, 0])
 
         return marker
@@ -1991,10 +1991,11 @@ class neupan_core:
 
         quater = Quaternion()
 
-        quater.x = 0
-        quater.y = 0
-        quater.z = sin(yaw / 2)
-        quater.w = cos(yaw / 2)
+        # ROS 2 message fields reject ints (and numpy scalars that are not float subclasses)
+        quater.x = 0.0
+        quater.y = 0.0
+        quater.z = float(sin(yaw / 2))
+        quater.w = float(cos(yaw / 2))
 
         return quater
 
