@@ -9,7 +9,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# Unitree Go2 NeuPAN planner configuration.
+# Unitree G1 NeuPAN planner configuration.
 
 # mpc
 receding: 10

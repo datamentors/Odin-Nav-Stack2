@@ -13,7 +13,8 @@ import json, os, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-GPU_DIR = os.path.expanduser("~/odin_test/yolo_gpu")
+GPU_DIR = os.environ.get("YOLO_GPU_DIR") or os.path.expanduser("~/odin_test/yolo_gpu")   # the G1 sets it (ons2_g1_perception.sh)
+TRT_DIR = os.environ.get("YOLO_TRT_DIR") or HERE         # engine + names.json (default: next to this script)
 sys.path.insert(0, GPU_DIR)
 import yolo5_stubs  # noqa: E402
 yolo5_stubs.install()            # same empty modules as the PyTorch service + NO pip installs from this process
@@ -25,7 +26,7 @@ import torch  # noqa: E402
 import tensorrt as trt  # noqa: E402
 from utils.general import non_max_suppression  # noqa: E402
 
-ENGINE = os.environ.get("YOLO_TRT_ENGINE", os.path.join(HERE, "yolov5l_fp16.engine"))
+ENGINE = os.environ.get("YOLO_TRT_ENGINE", os.path.join(TRT_DIR, "yolov5l_fp16.engine"))
 PORT = int(os.environ.get("YOLO_GPU_PORT", "8751"))
 DEV = torch.device("cuda:0")
 LOCK = threading.Lock()
@@ -33,7 +34,7 @@ STATS = {"n": 0, "ms": 0.0}
 TORCH_DTYPE = {trt.float32: torch.float32, trt.float16: torch.float16}
 
 t0 = time.time()
-NAMES = json.load(open(os.path.join(HERE, "names.json")))
+NAMES = json.load(open(os.path.join(TRT_DIR, "names.json")))
 with open(ENGINE, "rb") as f:
     ENG = trt.Runtime(trt.Logger(trt.Logger.WARNING)).deserialize_cuda_engine(f.read())
 if ENG is None:
