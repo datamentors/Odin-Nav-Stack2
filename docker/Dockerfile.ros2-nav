@@ -45,7 +45,9 @@ RUN python3 -m pip install --no-cache-dir "numpy<2" "scipy<=1.13.0" cvxpy cvxpyl
 RUN if [ "${ROS_DISTRO}" = "humble" ]; then python3 -m pip install --no-cache-dir "setuptools==59.6.0"; fi
 # Late layer (keeps the heavy layers above cached; fold into the first apt list on the next full rebuild):
 # the map server the SW01/G1 launchers use, and tkinter, which NeuPAN's gctl imports at load time.
+# Detections (go2_agx_ros2 perception nodes, shared with the G1): vision_msgs.
 RUN apt-get update && apt-get install -y --no-install-recommends ros-${ROS_DISTRO}-nav2-map-server python3-tk \
+      ros-${ROS_DISTRO}-vision-msgs \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /ons2
 

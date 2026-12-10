@@ -11,18 +11,24 @@
 #   --mock-odin       simulated Odin (static pose; --tilt-deg N sways the torso) instead of the real driver
 #   --map=NAME        navigation map ros2_ws/src/map_planner/maps/NAME.yaml (default: empty = mapless)
 #   --tilt-deg=N      mock only
+#   --foxglove        foxglove_bridge on 127.0.0.1:8765 (view it through an SSH tunnel: ssh -L 8765:127.0.0.1:8765 <robot>)
+#   --perception      object detection (YOLO), tracks, semantic map; Florence-2 unless --no-florence. Needs the model
+#                     services (scripts/ons2_g1_perception.sh start). Topics: /yolo_detections_3d, /tracks, /semantic_map/*
 #   --rosbridge-port=N (default 9090)
 # ONS2_G1_ENABLE_OUTPUT=1 lets the bridge send planner frames to the robot (motion server relay) once armed; default: it only counts.
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOG_DIR="${ONS2_LOG_DIR:-/tmp/ons2_g1}"
-MOCK=0 MAP_NAME="empty" TILT=0 RB_PORT=9090
+MOCK=0 MAP_NAME="empty" TILT=0 RB_PORT=9090 PERCEPTION=0 FLORENCE=true FOXGLOVE=0
 for a in "$@"; do
   case "$a" in
     --mock-odin) MOCK=1 ;;
     --map=*) MAP_NAME="${a#--map=}" ;;
     --tilt-deg=*) TILT="${a#--tilt-deg=}" ;;
+    --perception) PERCEPTION=1 ;;
+    --foxglove) FOXGLOVE=1 ;;
+    --no-florence) FLORENCE=false ;;
     --rosbridge-port=*) RB_PORT="${a#--rosbridge-port=}" ;;
     *) echo "[ons2_g1_stack][FAIL] unknown argument $a" >&2; exit 2 ;;
   esac
@@ -103,6 +109,18 @@ start mission ros2 launch mission_manager mission_manager.launch.py "navigation_
 start atomic ros2 launch atomic_move atomic_move.launch.py
 start pose python3 "${REPO_ROOT}/ros2_ws/scripts/robot_pose_publisher.py"
 start health python3 "${REPO_ROOT}/ros2_ws/scripts/node_health_monitor.py"
+if [[ "${PERCEPTION}" -eq 1 ]]; then
+  # No command bridge (its go/follow commands start missions) and no cloud events: detection, tracks and the semantic map only.
+  # camera_0 = the driver's dynamic optical camera pose (odom -> camera_0; z forward, x right): the frame the detections are in.
+  CALIB=none; [[ -f /calib.yaml ]] && CALIB=/calib.yaml
+  FRAME_SERVER=false; [[ "${FLORENCE}" = true && -d /opt/odin-perception ]] && FRAME_SERVER=true
+  start perception ros2 launch go2_agx_ros2 go2_agx_perception.launch.py rgb_topic:=/odin1/image/undistorted \
+    depth_topic:=/odin1/depth_img_competetion camera_frame:=camera_0 "calib_file:=${CALIB}" cmd_bridge:=false cloud:=false \
+    "florence:=${FLORENCE}" tracks:=true "frame_server:=${FRAME_SERVER}" odin_perception_dir:=/opt/odin-perception "log_dir:=${LOG_DIR}"
+fi
+if [[ "${FOXGLOVE}" -eq 1 ]]; then
+  start foxglove ros2 run foxglove_bridge foxglove_bridge --ros-args -p address:=127.0.0.1 -p port:=8765 -p send_buffer_limit:=200000000
+fi
 start rosbridge ros2 run rosbridge_server rosbridge_websocket --ros-args -p port:="${RB_PORT}" -p max_message_size:=100000000 \
   -p address:=127.0.0.1
 wait_for "bash -c 'echo > /dev/tcp/127.0.0.1/${RB_PORT} && echo open'" 'open' 60 "rosbridge on 127.0.0.1:${RB_PORT}"

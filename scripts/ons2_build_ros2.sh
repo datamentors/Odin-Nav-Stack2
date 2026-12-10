@@ -10,6 +10,7 @@ DISTRO="${ONS2_ROS_DISTRO:-jazzy}"
 [[ -f "/opt/ros/${DISTRO}/setup.bash" ]] || { echo "[ons2_build_ros2][FAIL] ROS 2 ${DISTRO} not found" >&2; exit 1; }
 
 DEFAULT_PKGS="nav_interfaces atomic_move map_planner mission_manager sliding_map neupan_ros ons2_bringup pointcloud_saver level_frame g1_sonic_nav_bridge"
+[[ "${ONS2_BUILD_PERCEPTION:-0}" = 1 ]] && DEFAULT_PKGS+=" go2_agx_ros2"   # detections + tracks (needs ros-<distro>-vision-msgs)
 PKGS="${ONS2_ROS2_PACKAGES:-${DEFAULT_PKGS}}"
 
 set +u
