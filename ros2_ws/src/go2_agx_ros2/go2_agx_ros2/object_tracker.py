@@ -117,12 +117,12 @@ class ObjectTracker(Node):
             dets = []
             for o in d.get("objects", []):
                 mx, my, mz = self._to_map(frame, o["x"], o["y"], o["z"], d.get("stamp"))
-                dets.append((str(o["name"]), mx, my, mz, 0.8))
+                dets.append((str(o.get("label") or o["name"]), mx, my, mz, 0.8))
         except Exception as e:  # noqa: BLE001
             self.get_logger().warn("florence objects: %s" % e, throttle_duration_sec=10.0)
             return
         if dets:
-            self.book.update(dets, self.now(), "florence")
+            self.book.update(dets, self.now(), "florence", weight=self.book.min_hits)
 
     def _tick(self):
         now = self.now()

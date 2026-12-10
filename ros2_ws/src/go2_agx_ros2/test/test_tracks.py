@@ -73,3 +73,13 @@ def test_transform_point_matches_the_xy_helper_and_keeps_the_height():
     r = math.sqrt(0.5)
     x, y, z = transform_point((0, 0, 0), (r, 0, 0, r), 0.0, 0.0, 2.0)
     assert abs(x) < 1e-9 and abs(y + 2.0) < 1e-9 and abs(z) < 1e-9
+
+
+def test_a_weighted_one_shot_detection_confirms_at_once_and_merges_with_the_yolo_track():
+    b = TrackBook(min_hits=3)
+    b.update([det("chair", 2.0, 1.0)], now=0.0, source="yolo")             # tentative
+    b.update([det("chair", 2.1, 1.0, conf=0.8)], now=1.0, source="florence", weight=3)
+    assert len(b.tracks) == 1 and b.tracks[0].sources == {"yolo", "florence"}
+    assert len(b.confirmed()) == 1
+    b.update([det("table", 6.0, 1.0, conf=0.8)], now=1.0, source="florence", weight=3)
+    assert [t.name for t in b.confirmed()] == ["chair", "table"]

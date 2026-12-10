@@ -115,7 +115,7 @@ if [[ "${PERCEPTION}" -eq 1 ]]; then
   CALIB=none; [[ -f /calib.yaml ]] && CALIB=/calib.yaml
   FRAME_SERVER=false; [[ "${FLORENCE}" = true && -d /opt/odin-perception ]] && FRAME_SERVER=true
   start perception ros2 launch go2_agx_ros2 go2_agx_perception.launch.py rgb_topic:=/odin1/image/undistorted \
-    depth_topic:=/odin1/depth_img_competetion camera_frame:=camera_0 "calib_file:=${CALIB}" cmd_bridge:=false cloud:=false \
+    depth_topic:=/odin1/depth_img_competetion camera_frame:=camera_0 "calib_file:=${CALIB}" cmd_bridge:=false cloud:=false lidar_depth:=true \
     "florence:=${FLORENCE}" tracks:=true "frame_server:=${FRAME_SERVER}" odin_perception_dir:=/opt/odin-perception "log_dir:=${LOG_DIR}"
 fi
 if [[ "${FOXGLOVE}" -eq 1 ]]; then

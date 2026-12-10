@@ -28,6 +28,7 @@ setup(
             "florence_relay = go2_agx_ros2.florence_relay:main",
             "cloud_status = go2_agx_ros2.cloud_status:main",
             "object_tracker = go2_agx_ros2.object_tracker:main",
+            "lidar_depth = go2_agx_ros2.lidar_depth:main",
             "safety_gate = go2_agx_ros2.safety_gate:main",
             "launch_gate = go2_agx_ros2.launch_gate:entry",
         ],
