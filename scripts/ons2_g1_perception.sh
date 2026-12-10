@@ -50,7 +50,7 @@ case "${1:-status}" in
     echo "[ons2_g1_perception] YOLO: $(curl -s -m 2 http://127.0.0.1:8750/health)"
     if [ "${FLO}" = 1 ]; then
       docker exec -d "${NAME}" bash -c "cd ${PERC} && exec ${PERC}/.venv/bin/python /agx/florence_service.py > /perception/logs/florence.log 2>&1"
-      ok=0; for _ in $(seq 1 180); do sleep 1; curl -sf -m 2 http://127.0.0.1:8740/health >/dev/null && { ok=1; break; }; done
+      ok=0; for _ in $(seq 1 180); do sleep 1; grep -q "Florence-2 ready" "${PDIR}/logs/florence.log" 2>/dev/null && { ok=1; break; }; done
       [ "${ok}" = 1 ] || { tail -n 8 "${PDIR}/logs/florence.log" 2>/dev/null; fail "Florence-2 service did not come up (${PDIR}/logs/florence.log)"; }
       echo "[ons2_g1_perception] Florence-2 up"
     fi
@@ -59,7 +59,7 @@ case "${1:-status}" in
   status)
     running || { echo "stopped"; exit 1; }
     echo "yolo: $(curl -s -m 2 http://127.0.0.1:8750/health || echo down)"
-    echo "florence: $(curl -s -m 2 http://127.0.0.1:8740/health || echo down)"
+    echo "florence: $(grep -q "Florence-2 ready" "${PDIR}/logs/florence.log" 2>/dev/null && echo up || echo down)"
     ;;
   logs) tail -n "${3:-40}" "${PDIR}/logs/${2:-yolo}.log" ;;
   *) echo "usage: $0 setup|start [--no-florence]|stop|status|logs [yolo|florence] [N]" >&2; exit 2 ;;

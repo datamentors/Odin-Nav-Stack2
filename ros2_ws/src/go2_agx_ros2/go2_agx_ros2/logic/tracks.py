@@ -55,8 +55,9 @@ class TrackBook:
     def _gate(self, name):
         return self.dynamic_gate_m if name in DYNAMIC else self.gate_m
 
-    def update(self, dets, now, source="yolo"):
-        """dets: [(name, x, y, z, conf)] in the map frame (size optional as a 6th item). Returns the tracks touched."""
+    def update(self, dets, now, source="yolo", weight=1):
+        """dets: [(name, x, y, z, conf)] in the map frame (size optional as a 6th item). Returns the tracks touched.
+        weight: hits one detection counts for (a deliberate one-shot query, e.g. Florence-2, passes min_hits: it confirms at once)."""
         pairs = []
         for di, d in enumerate(dets):
             name, x, y = d[0], d[1], d[2]
@@ -74,18 +75,19 @@ class TrackBook:
                 continue
             used_d.add(di)
             used_t.add(id(t))
-            self._merge(t, dets[di], now, source)
+            self._merge(t, dets[di], now, source, weight)
             touched.append(t)
         for di, d in enumerate(dets):
             if di in used_d or d[4] < self.min_conf:
                 continue
             t = Track(self._next, d[0], d[1], d[2], d[3], d[4], now, source, d[5] if len(d) > 5 else 0.3)
+            t.hits = weight
             self._next += 1
             self.tracks.append(t)
             touched.append(t)
         return touched
 
-    def _merge(self, t, d, now, source):
+    def _merge(self, t, d, now, source, weight=1):
         a = self.dynamic_alpha if t.name in DYNAMIC else self.alpha
         t.x += a * (d[1] - t.x)
         t.y += a * (d[2] - t.y)
@@ -93,7 +95,7 @@ class TrackBook:
         t.conf = max(t.conf * 0.9, d[4])
         if len(d) > 5:
             t.size += a * (d[5] - t.size)
-        t.hits += 1
+        t.hits += weight
         t.last_seen = now
         t.sources.add(source)
 

@@ -53,7 +53,7 @@ register_keys:
   tf_extra_publish_rate: 0  # 0: off; >0: rate in Hz
 
   # raw dtof data
-  senddtof: 0             # 0: off; 1: on
+  senddtof: 1             # 0: off; 1: on. On for detection: /odin1/cloud_raw is what lidar_depth projects into the camera image
   cloud_raw_confidence_threshold: 35 # please refer to readme for more details
   
   # dtof sensor frame rate. Supported values: 100 (10fps) or 145 (14.5fps)
@@ -98,7 +98,7 @@ register_keys:
   # depth completion demo, high computing resource usage. 
   # for more information please refer to the readme file.
   # Processed on host device
-  senddepth: 1            # 0: off; 1: on. On for detection: the depth image (/odin1/depth_img_competetion) gives each box its distance.
+  senddepth: 0            # 0: off; 1: on. Off: the vendor depth completion burns ~1.4 cores and published nothing on the G1; --perception runs lidar_depth instead (same topic).
 
   # cloud reprojection demo, projects cloud_slam to camera image using odometry
   # Processed on host device
