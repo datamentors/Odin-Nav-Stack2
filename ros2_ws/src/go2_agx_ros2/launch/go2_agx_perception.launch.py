@@ -6,7 +6,7 @@
       [fx:=0.0 fy:=0.0 cx:=0.0 cy:=0.0] [cloud_config:=<share>/config/cloud_status_sim.yaml] [map_name:=]
       [frame_server:=false odin_perception_dir:=/opt/odin-perception]
 
-Starts yolo_detector, yolo_cmd_bridge, florence_relay, cloud_status. The model services (YOLOv5 :8750,
+Starts yolo_detector, yolo_cmd_bridge, florence_relay, object_tracker (tracks + semantic map), cloud_status. The model services (YOLOv5 :8750,
 Florence-2 :8740) are separate, ROS-free processes. frame_server:=true also starts the frame server :8730
 from Manifold Odin-perception (its ROS 2 adapter), full resolution, so Florence-2 boxes match the depth image.
 """
@@ -46,6 +46,11 @@ def generate_launch_description():
         DeclareLaunchArgument("map_name", default_value=""),
         DeclareLaunchArgument("log_dir", default_value=os.path.expanduser("~/ons2/logs")),
         DeclareLaunchArgument("their_console_tmux", default_value=""),
+        DeclareLaunchArgument("cmd_bridge", default_value="true",
+                              description="yolo_cmd_bridge: go/follow/mission commands (it can start missions: false on the G1)"),
+        DeclareLaunchArgument("cloud", default_value="true", description="cloud_status: JSON events for the cloud link"),
+        DeclareLaunchArgument("florence", default_value="true", description="florence_relay (needs the Florence-2 service)"),
+        DeclareLaunchArgument("tracks", default_value="true", description="object_tracker: /tracks and the semantic map"),
         DeclareLaunchArgument("frame_server", default_value="false"),
         DeclareLaunchArgument("frame_server_port", default_value="8730"),
         DeclareLaunchArgument("odin_perception_dir", default_value="/opt/odin-perception"),
@@ -66,14 +71,20 @@ def generate_launch_description():
              parameters=[sim, cam, {"yolo_url": S("yolo_url"), "rgb_topic": S("rgb_topic"),
                                     "depth_topic": S("depth_topic"),
                                     "conf_thres": ParameterValue(LC("conf_thres"), value_type=float)}]),
-        Node(package="go2_agx_ros2", executable="yolo_cmd_bridge", name="yolo_cmd_bridge", output="screen",
+        Node(condition=IfCondition(LC("cmd_bridge")),
+             package="go2_agx_ros2", executable="yolo_cmd_bridge", name="yolo_cmd_bridge", output="screen",
              respawn=True, respawn_delay=3.0,
              parameters=[sim, {"camera_frame": S("camera_frame"), "log_dir": S("log_dir"),
                                "their_console_tmux": S("their_console_tmux")}]),
-        Node(package="go2_agx_ros2", executable="florence_relay", name="florence_cmd_relay", output="screen",
+        Node(condition=IfCondition(LC("florence")),
+             package="go2_agx_ros2", executable="florence_relay", name="florence_cmd_relay", output="screen",
              respawn=True, respawn_delay=3.0,
              parameters=[sim, cam, {"florence_url": S("florence_url"), "depth_topic": S("depth_topic")}]),
-        Node(package="go2_agx_ros2", executable="cloud_status", name="cloud_publisher", output="screen",
+        Node(condition=IfCondition(LC("tracks")),
+             package="go2_agx_ros2", executable="object_tracker", name="object_tracker", output="screen",
+             respawn=True, respawn_delay=3.0, parameters=[sim, {"camera_frame": S("camera_frame")}]),
+        Node(condition=IfCondition(LC("cloud")),
+             package="go2_agx_ros2", executable="cloud_status", name="cloud_publisher", output="screen",
              respawn=True, respawn_delay=3.0,
              parameters=[sim, {"config": S("cloud_config"), "map_name": S("map_name")}]),
         ExecuteProcess(
