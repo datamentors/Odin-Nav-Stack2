@@ -107,5 +107,5 @@ case "${1:-status}" in
   stop) docker stop "${NAME}" >/dev/null 2>&1; docker rm "${NAME}" >/dev/null 2>&1; echo "[ons2_g1_odin] stopped" ;;
   status) running "${NAME}" && echo "running" || { echo "stopped"; exit 1; } ;;
   logs) docker logs --tail "${2:-50}" "${NAME}" 2>&1 ;;
-  *) echo "usage: $0 build|start|stop|status|logs [N]" >&2; exit 2 ;;
+  *) echo "usage: $0 build | start [--map=NAME] | stop | status | logs [N]" >&2; exit 2 ;;
 esac

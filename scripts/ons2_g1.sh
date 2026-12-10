@@ -61,7 +61,7 @@ case "${cmd}" in
     docker logs --tail "${1:-60}" "${NAME}" 2>&1
     ;;
   *)
-    echo "usage: $0 start [--mock-odin] [--map=NAME] [--tilt-deg=N] [--build] | stop | status | logs [N]" >&2
+    echo "usage: $0 start [--mock-odin] [--map=NAME] [--tilt-deg=N] [--build] [--perception [--no-florence]] [--foxglove] [--rosbridge-port=N] | stop | status | logs [N]" >&2
     exit 2
     ;;
 esac

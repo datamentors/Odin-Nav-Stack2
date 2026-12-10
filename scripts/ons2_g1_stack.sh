@@ -59,7 +59,8 @@ cleanup() {
   sleep 3
   for p in "${PIDS[@]}"; do kill -9 "$p" 2>/dev/null || true; done
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap "exit 143" INT TERM   # cleanup runs once, from the EXIT trap
 start() { local n="$1"; shift; "$@" > "${LOG_DIR}/${n}.log" 2>&1 & PIDS+=("$!"); log "started ${n} (pid $!)"; }
 wait_for() {  # wait_for "<cmd>" "<regex>" <seconds> <what>
   local end=$((SECONDS + $3))
@@ -83,7 +84,7 @@ if [[ "${MOCK}" -eq 1 ]]; then
   start odin python3 "${REPO_ROOT}/ros2_ws/scripts/mock_odin_driver.py" --motion static --tilt-deg "${TILT}"
   sleep 3
 else
-  log "real Odin: expecting the driver container (odin-ros2-driver) on domain ${ROS_DOMAIN_ID}"
+  log "real Odin: expecting the driver container (odin-ros2-g1, scripts/ons2_g1_odin.sh) on domain ${ROS_DOMAIN_ID}"
   wait_for "ros2 topic list" '^/odin1/odometry$' 120 "Odin odometry"
   # Mapless: no relocalization; an identity map->odom stands in for it (the mock already publishes one)
   if [[ "${MAP_NAME}" = "empty" ]]; then
