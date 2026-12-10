@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Start/stop the ONS2 navigation stack for the G1 in the ons2-nav Docker image (host network).
-#   scripts/ons2_g1.sh start [--mock-odin] [--map=NAME] [--tilt-deg=N] [--build]
+#   scripts/ons2_g1.sh start [--mock-odin] [--map=NAME] [--tilt-deg=N] [--build] [--perception [--no-florence]] [--foxglove]
+#   --perception also starts the object detection nodes, the tracks and the semantic map (the model services run in their own container:
+#   scripts/ons2_g1_perception.sh start). ONS2_PERCEPTION_DIR (default ~/.cache/ons2_g1/perception) holds calib.yaml and odin-perception/.
 #   With --map=NAME the Odin driver must be relocalizing on the same map first: ODIN_MAPS=<folder of NAME.bin> scripts/ons2_g1_odin.sh start --map=NAME
 #   scripts/ons2_g1.sh stop | status | logs [N]
 # The container is named ons2-g1. Everything in it runs on ROS domain 97 on loopback, the bridge starts
@@ -23,16 +25,28 @@ running() { [[ "$(docker inspect -f '{{.State.Running}}' "${NAME}" 2>/dev/null |
 case "${cmd}" in
   start)
     running && { echo "[ons2_g1] already running (${NAME})"; exit 0; }
-    BUILD=0; ARGS=()
-    for a in "$@"; do [[ "$a" = "--build" ]] && BUILD=1 || ARGS+=("$a"); done
+    BUILD=0; ARGS=(); PERC=0; MOUNTS=()
+    for a in "$@"; do
+      case "$a" in
+        --build) BUILD=1 ;;
+        --perception) PERC=1; ARGS+=("$a") ;;
+        *) ARGS+=("$a") ;;
+      esac
+    done
+    if (( PERC )); then
+      PDIR="${ONS2_PERCEPTION_DIR:-${HOME}/.cache/ons2_g1/perception}"
+      [[ -f "${PDIR}/calib.yaml" ]] && MOUNTS+=(-v "${PDIR}/calib.yaml":/calib.yaml:ro)
+      [[ -d "${PDIR}/odin-perception" ]] && MOUNTS+=(-v "${PDIR}/odin-perception":/opt/odin-perception:ro)
+      [[ -d "${REPO_ROOT}/ros2_ws/install/go2_agx_ros2" ]] || BUILD=1
+    fi
     docker image inspect "${IMAGE}" >/dev/null 2>&1 || { echo "[ons2_g1][FAIL] no image ${IMAGE} (docker/Dockerfile.ros2-nav)" >&2; exit 1; }
     if (( BUILD )) || [[ ! -f "${REPO_ROOT}/ros2_ws/install/setup.bash" ]]; then
       echo "[ons2_g1] building the workspace"
-      docker run --rm --network host "${USER_ARGS[@]}" -v "${REPO_ROOT}":/ons2 "${IMAGE}" bash scripts/ons2_build_ros2.sh
+      docker run --rm --network host "${USER_ARGS[@]}" -e ONS2_BUILD_PERCEPTION="${PERC}" -v "${REPO_ROOT}":/ons2 "${IMAGE}" bash scripts/ons2_build_ros2.sh
     fi
     docker rm -f "${NAME}" >/dev/null 2>&1 || true
     docker run -d --init --name "${NAME}" --network host --ipc host --stop-signal SIGINT --stop-timeout 20 "${USER_ARGS[@]}" \
-      -e ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-97}" -e ROS_LOCALHOST_ONLY="${ONS2_ROS_LOCALHOST_ONLY:-1}" -e ONS2_G1_ENABLE_OUTPUT="${ONS2_G1_ENABLE_OUTPUT:-0}" -v "${REPO_ROOT}":/ons2 "${IMAGE}" \
+      -e ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-97}" -e ROS_LOCALHOST_ONLY="${ONS2_ROS_LOCALHOST_ONLY:-1}" -e ONS2_G1_ENABLE_OUTPUT="${ONS2_G1_ENABLE_OUTPUT:-0}" "${MOUNTS[@]}" -v "${REPO_ROOT}":/ons2 "${IMAGE}" \
       bash scripts/ons2_g1_stack.sh "${ARGS[@]}" >/dev/null
     echo "[ons2_g1] started ${NAME} (${ARGS[*]:-real Odin, mapless}); logs: scripts/ons2_g1.sh logs"
     ;;
