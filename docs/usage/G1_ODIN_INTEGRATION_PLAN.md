@@ -430,7 +430,7 @@ Bridge unit tests (docker `g1-bridge-dev:humble`): 22 NavCore + 5 bridge tests p
 ### 12.9 Faster planning and follow: the Go2 improvements ported (2026-12-11, branch `feat/g1-faster-nav`)
 
 Applied on top of 12.8 and the speed/clutter tuning: NeuPAN latency predictor on (0.20 s lag, odometry velocity), a follow
-reference speed (0.40 to 0.60 m/s by distance, down to 0.20 with the person off to a side), the reacquire reach that grows
+reference speed (0.50 to 0.60 m/s by distance, down to 0.20 with the person off to a side), the reacquire reach that grows
 with the time unseen, and the follow-target mask. Details, what was left out and why: `G1_FOLLOW_GO2_PORT.md`. To judge on
 the robot: weave on a 2 m goal, follow with the person stepping aside.
 
