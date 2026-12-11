@@ -5,7 +5,7 @@ Source: two Go2 branches that are not on `main` yet: `origin/fix/go2-follow-osci
 (`NeuPAN/neupan/ros/neupan_ros.py`, `NeuPAN/neupan/util/follow_speed.py`) is the Go2 diff applied unchanged, so it merges
 without conflict when those branches land (identical hunks). Everything else is G1 code.
 
-Status: **implemented and unit-tested, not yet run on the robot.** Judge on the robot: the heading weave on a 2 m goal
+Status: **implemented, unit-tested and merged into `feat/g1-odin-nav`; reported tested on the robot walking by itself (no crane), the measurements are not recorded yet** (`G1_ODIN_INTEGRATION_PLAN.md` 12.10 has the run and the open problems). Judge: the heading weave on a 2 m goal
 (predictor), and follow at walking pace with the person stepping aside (reference speed, reach, mask).
 
 ## What was ported
