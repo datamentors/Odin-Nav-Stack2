@@ -16,6 +16,11 @@ robots/
 │   └── neupan/
 │       ├── config.yaml
 │       └── planner.yaml
+├── g1/
+│   ├── robot.yaml
+│   └── neupan/
+│       ├── config.yaml
+│       └── planner.yaml
 ├── dobot_lumo/
 │   ├── robot.yaml
 │   └── neupan/

@@ -59,6 +59,25 @@ def sensor_mount_config(profile: dict) -> dict:
     }
 
 
+def level_frame_name(profile: dict) -> str:
+    """Name of the yaw-only level frame (frames.level), or '' when the profile does not use one.
+
+    With a level frame the scan chain (pc_to_scan target_frame, sliding_map base_frame, NeuPAN frame.lidar)
+    and the base_link mount are expressed in it, so a swaying torso does not tilt the 2D scan. ROS 2 only.
+    """
+    return str(profile.get('frames', {}).get('level', '') or '').strip()
+
+
+def neupan_lidar_frame(profile: dict) -> str:
+    """frame.lidar of the profile's NeuPAN config ('' if there is no config or no such key)."""
+    path = neupan_config_path(profile)
+    if not path or not Path(path).is_file():
+        return ''
+    with Path(path).open(encoding='utf-8') as fh:
+        cfg = yaml.safe_load(fh) or {}
+    return str((cfg.get('frame') or {}).get('lidar', '') or '').strip()
+
+
 def footprint_parameters(profile: dict) -> dict:
     fp = profile['geometry']['footprint']
     is_poly = fp['mode'] == 'polygon'
@@ -85,6 +104,7 @@ def map_planner_parameters(profile: dict) -> dict:
         'line_of_sight_safe_distance': float,
         'smoothing_iterations': int,
         'smoothing_max_deviation_m': float,
+        'path_min_clear_m': float,
     }
     return {k: fn(nav[k]) for k, fn in cast.items() if k in nav}
 
@@ -94,11 +114,17 @@ def bridge_launch_file(profile: dict, runtime: str = 'ros2') -> tuple:
     return str(cfg.get('package', '')).strip(), str(cfg.get('launch', '')).strip()
 
 
-def bridge_launch_arguments(profile: dict, runtime: str = 'ros2') -> dict:
+def bridge_launch_arguments(profile: dict, runtime: str = 'ros2', output: bool = False) -> dict:
+    """Launch arguments of the chassis bridge. `output` is never read from the profile: only an explicit request
+    (the launcher's ONS2_G1_ENABLE_OUTPUT=1) lets a bridge send to the robot (enable_output, sink, endpoint)."""
     bridge = profile.get('bridge', {})
-    topic = bridge.get(runtime, {}).get(
-        'cmd_vel_topic', bridge.get('common', {}).get('cmd_vel_topic'))
-    return {'cmd_vel_topic': str(topic)} if topic else {}
+    cfg = bridge.get(runtime, {})
+    topic = cfg.get('cmd_vel_topic', bridge.get('common', {}).get('cmd_vel_topic'))
+    args = {'cmd_vel_topic': str(topic)} if topic else {}
+    if output:
+        args.update(enable_output='true', sink=str(cfg.get('sink', 'zmq_push')),
+                    endpoint=str(cfg.get('endpoint', 'tcp://127.0.0.1:5560')))
+    return args
 
 
 def mission_interface_arguments(profile: dict, lp_backend: str = '', gp_backend: str = '') -> dict:

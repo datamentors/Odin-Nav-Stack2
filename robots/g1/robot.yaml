@@ -1,0 +1,100 @@
+# Unitree G1 (humanoid) + Odin1, ROS 2 only. Every number below is a FIRST GUESS to be measured/tuned on the
+# robot (docs/usage/G1_ODIN_INTEGRATION_PLAN.md): items marked [measure] come from the real mount/body,
+# items marked [tune] from gantry/floor tests. SONIC walks in SLOW_WALK only (>= 0.2 m/s).
+schema_version: 1
+name: g1
+display_name: Unitree G1 (SONIC)
+
+frames:
+  map: map
+  odom: odom
+  base: base_link
+  sensor: odin1_base_link
+  level: odin1_level        # yaw-only frame at the sensor (level_frame node): the scan chain and base_link use it
+
+topics:
+  odom: /odin1/odometry
+  scan: /scan
+  scan_360: /scan_360
+  cmd_vel: /cmd_vel
+
+geometry:
+  footprint:
+    mode: polygon
+    length: 0.30            # [m] front-back incl. arm swing in planner mode   [measure]
+    width: 0.55             # [m] left-right incl. arms and grippers             [measure]
+    margin: 0.10
+  # base_link = pelvis. Odin on the neck, upright, looking forward: base_link is behind and below it.
+  # Estimates accepted on 2026-12-09, not yet tape-measured: pelvis 0.78 m and Odin 1.38 m above the floor, Odin 0.10 m
+  # in front of the pelvis; IMU shows it level (pitch -1.6 deg, roll 0.8 deg). Yaw 0 still has to be verified
+  # (docs/usage/G1_ODIN_INTEGRATION_PLAN.md section 12).
+  # parent = the level frame, so base_link does not swing with the torso's roll/pitch.
+  sensor_mount:
+    parent: odin1_level
+    child: base_link
+    x: -0.10                # [m] [measure]
+    y: 0.0
+    z: -0.60                # [m] pelvis is ~0.6 m below the sensor [measure]
+    yaw: 0.0
+  supports_strafe: true     # SLOW_WALK strafes (|vy| <= 0.3 m/s in the bridge)
+
+bridge:
+  common:
+    cmd_vel_topic: /cmd_vel
+    max_linear_vel: 0.60
+    max_angular_vel: 0.35
+    cmd_vel_timeout: 0.25
+  ros2:
+    package: g1_sonic_nav_bridge
+    launch: g1_sonic_nav_bridge.launch.py
+    cmd_vel_topic: /cmd_vel
+
+navigation:
+  inflation_radius: 0.25
+  obstacle_cost_safe_distance: 0.50
+  obstacle_cost_weight: 3.0
+  line_of_sight_safe_distance: 0.35
+  smoothing_iterations: 20
+  smoothing_max_deviation_m: 0.20
+  # Clearance a start, goal or path cell needs from the nearest blocked cell (default 0.10). At 0.10 the planner refused
+  # (START_OCCUPIED / GOAL_OCCUPIED) whenever the robot stood next to furniture.   [tune]
+  path_min_clear_m: 0.05
+  # Height band relative to the sensor, in the gravity-aligned yaw-only level frame (odin1_level): every point inside it
+  # blocks (the band is collapsed to one 2-D ray). Set 2026-12-10 to -0.90 / +0.15 m. Measured on the crane: the floor is
+  # about -1.04 m (1 m range) to -1.16 m (5 m) below the sensor, so the lower edge is 14-26 cm above the floor; re-check
+  # standing on the floor. Obstacles below the band (curbs, cables) and above it are not in the map.   [measure]
+  # 2026-12-11 (after the walking test: random points in front of the robot, floor leaking in while the torso pitches):
+  # lower edge -0.80 (about 25-35 cm above the floor; -0.65 was tried first and then relaxed) and upper edge +15 cm (+0.30).   [tune]
+  min_height: -0.80
+  max_height: 0.30
+  local_planner: neupan
+  navigation_mode: replan_periodic
+  periodic_replan_sec: 2.0
+
+mission:
+  enable_alignment: true
+  angular_tolerance: 0.3491
+  route_segment_enable: true
+  route_segment_length_m: 10.0
+  route_segment_overlap_m: 3.0
+
+global_planner:
+  backend: map_planner
+  backends:
+    map_planner:
+      plan_service: /map_planner/plan
+
+local_planner:
+  backend: neupan
+  backends:
+    neupan:
+      interface:
+        mode: action
+        path_topic: /initial_path
+        scan_topic: /scan
+        odom_topic: /odin1/odometry
+        cmd_vel_topic: /cmd_vel
+        nav_path_action: /neupan/nav_path
+        stop_topic: /neupan/stop
+      config: neupan/config.yaml
+      planner: neupan/planner.yaml

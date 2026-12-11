@@ -10,7 +10,7 @@ ROS2_WS_ROOT="${REPO_ROOT}/ros2_ws"
 
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-98}"
 set +u
-source /opt/ros/jazzy/setup.bash 2>/dev/null || true
+source /opt/ros/${ONS2_ROS_DISTRO:-jazzy}/setup.bash 2>/dev/null || true
 source "${ROS2_WS_ROOT}/install/setup.bash" 2>/dev/null || true
 set -u
 

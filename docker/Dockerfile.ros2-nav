@@ -1,0 +1,56 @@
+# ONS2 navigation stack for ROS 2 (Humble by default; Jazzy works too) on x86_64 and arm64 (Jetson, JetPack 6).
+# Everything except the Odin driver, which has its own image (go2_agx/ros2/driver/Dockerfile).
+#
+# Two stages, always name one with --target:
+#   deps     apt + the NeuPAN pip stack. Development: mount the repo at /ons2 and build there.
+#   runtime  deps + the repo + the workspace built (self-contained image).
+#
+#   docker build --network host -f docker/Dockerfile.ros2-nav --target deps -t ons2-nav:humble-deps .
+#   docker run --rm -it --network host -v "$PWD":/ons2 ons2-nav:humble-deps bash   # then: scripts/ons2_build_ros2.sh
+#   docker build --network host -f docker/Dockerfile.ros2-nav --target runtime -t ons2-nav:humble .
+#
+# --network host: the G1's kernel has no iptables raw table, so Docker's bridge network does not work there.
+# Humble ships Python 3.10 (NeuPAN needs >= 3.10); numpy stays < 2 because Humble's cv_bridge and rclpy
+# are built against numpy 1.x.
+ARG ROS_DISTRO=humble
+
+FROM ros:${ROS_DISTRO}-ros-base AS deps
+ARG ROS_DISTRO
+ENV DEBIAN_FRONTEND=noninteractive \
+    ROS_DISTRO=${ROS_DISTRO} \
+    ONS2_ROS_DISTRO=${ROS_DISTRO} \
+    ONS2_ROOT=/ons2 \
+    NEUPAN_UPSTREAM_ROS_FILE=/ons2/NeuPAN/neupan/ros/neupan_ros.py \
+    PYTHONPATH=/ons2/scripts/lib
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential cmake git tmux curl libeigen3-dev python3-pip python3-yaml python3-websocket libzmq3-dev \
+      ros-${ROS_DISTRO}-tf2-ros ros-${ROS_DISTRO}-tf2-geometry-msgs ros-${ROS_DISTRO}-tf2-sensor-msgs \
+      ros-${ROS_DISTRO}-pcl-ros ros-${ROS_DISTRO}-pcl-conversions ros-${ROS_DISTRO}-cv-bridge \
+      ros-${ROS_DISTRO}-image-transport ros-${ROS_DISTRO}-message-filters \
+      ros-${ROS_DISTRO}-pointcloud-to-laserscan ros-${ROS_DISTRO}-rosbridge-server \
+      ros-${ROS_DISTRO}-foxglove-bridge ros-${ROS_DISTRO}-nav-msgs ros-${ROS_DISTRO}-sensor-msgs \
+      ros-${ROS_DISTRO}-sensor-msgs-py ros-${ROS_DISTRO}-std-srvs ros-${ROS_DISTRO}-visualization-msgs \
+      ros-${ROS_DISTRO}-rclcpp-action ros-${ROS_DISTRO}-rosidl-default-generators \
+      ros-${ROS_DISTRO}-rosidl-default-runtime ros-${ROS_DISTRO}-ament-cmake-gtest \
+    && rm -rf /var/lib/apt/lists/*
+# diffcp (a cvxpylayers dependency) has no arm64 wheel and builds from source with scikit-build-core, which
+# needs a newer "packaging" than Ubuntu 22.04's 21.3.
+RUN python3 -m pip install --no-cache-dir -U pip "packaging>=23.2" wheel
+# NeuPAN (CPU): the pins follow NeuPAN/pyproject.toml; numpy<2 for the ROS Python packages.
+RUN python3 -m pip install --no-cache-dir "numpy<2" "scipy<=1.13.0" cvxpy cvxpylayers ecos matplotlib rich \
+      pyyaml scikit-learn loguru dill colorama "gctl==1.2" torch \
+      --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+# torch pulls a newer setuptools, which breaks Humble's ament_cmake_python (canonicalize_version error with
+# the apt "packaging" 21.3): keep Ubuntu 22.04's setuptools. (Jazzy/Python 3.12 does not need this pin.)
+RUN if [ "${ROS_DISTRO}" = "humble" ]; then python3 -m pip install --no-cache-dir "setuptools==59.6.0"; fi
+# Late layer (keeps the heavy layers above cached; fold into the first apt list on the next full rebuild):
+# the map server the SW01/G1 launchers use, and tkinter, which NeuPAN's gctl imports at load time.
+# Detections (go2_agx_ros2 perception nodes, shared with the G1): vision_msgs.
+RUN apt-get update && apt-get install -y --no-install-recommends ros-${ROS_DISTRO}-nav2-map-server python3-tk \
+      ros-${ROS_DISTRO}-vision-msgs \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /ons2
+
+FROM deps AS runtime
+COPY . /ons2
+RUN cd /ons2 && bash scripts/ons2_build_ros2.sh

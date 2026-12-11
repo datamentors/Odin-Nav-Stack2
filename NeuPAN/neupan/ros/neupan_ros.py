@@ -36,6 +36,19 @@ from neupan.util.adaptive_d_max import AdaptiveDMax, robot_half_width
 from neupan.util.stuck_escape import StuckEscapePolicy
 from neupan.ros.ec_trace import ec, EC
 from neupan.util.curvature_speed import CurvatureSpeedGovernor
+try:
+    from neupan.util.follow_speed import effective_ref_speed
+except ImportError:
+    # The installed neupan package can be an older copy than this file (go2_agx: the image bakes NeuPAN in at build
+    # time, while this file is read from the mounted repository): take the module that sits next to this file.
+    import importlib.util as _ilu
+    _fs_spec = _ilu.spec_from_file_location(
+        "neupan_follow_speed",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "util", "follow_speed.py"),
+    )
+    _fs_mod = _ilu.module_from_spec(_fs_spec)
+    _fs_spec.loader.exec_module(_fs_mod)
+    effective_ref_speed = _fs_mod.effective_ref_speed
 from neupan.util import get_transform
 
 # Shared ROS 1 / ROS 2 core: select ROS 1 rospy/tf or ROS 2 ros2_shim based on ROS_VERSION.
@@ -420,6 +433,23 @@ class neupan_core:
         else:
             rospy.loginfo("[follow_target] DISABLED")
 
+        # Follow reference speed (disabled by default): the follow bridge asks for a speed while it sends follow
+        # goals (faster when the person is far, slower when they are to a side). Clamped to planner max_speed;
+        # ignored stale_sec after the last message, so every other mission runs at the planner's own ref_speed.
+        fspeed_cfg = self.config.get("follow_speed", {}) or {}
+        self._fspeed_enable = bool(fspeed_cfg.get("enable", False))
+        self._fspeed_topic = str(fspeed_cfg.get("topic", "/neupan/follow_ref_speed"))
+        self._fspeed_stale_sec = float(fspeed_cfg.get("stale_sec", 1.5))
+        self._fspeed_min = float(fspeed_cfg.get("min", 0.2))
+        self._fspeed_asked = None
+        self._fspeed_t = 0.0
+        if self._fspeed_enable:
+            rospy.Subscriber(self._fspeed_topic, Float32, self.follow_speed_callback, queue_size=1)
+            rospy.loginfo(
+                f"[follow_speed] ENABLED topic={self._fspeed_topic} "
+                f"stale={self._fspeed_stale_sec}s min={self._fspeed_min}"
+            )
+
         try:
             self._q_theta_normal = float(
                 self.neupan_planner.pan.nrmp_layer.q_theta.detach().item()
@@ -623,9 +653,22 @@ class neupan_core:
                     if not self.last_arrive_flag:
                         t_start = time.time()
 
+                    governed = None
                     if self._curv.enable and self._global_path_xy is not None:
-                        self._ref_speed_eff = self._curv.update(x, y)
-                        self.neupan_planner.set_reference_speed(self._ref_speed_eff)
+                        governed = self._curv.update(x, y)
+                    if governed is not None or self._fspeed_enable:
+                        ref_speed = effective_ref_speed(
+                            self._ref_speed_base,
+                            self._fspeed_asked if self._fspeed_enable else None,
+                            time.time() - self._fspeed_t,
+                            self._fspeed_stale_sec,
+                            self._fspeed_min,
+                            float(self.neupan_planner.robot.max_speed[0, 0]),
+                            governed,
+                        )
+                        if governed is not None or abs(ref_speed - self._ref_speed_eff) > 1e-3:
+                            self._ref_speed_eff = ref_speed
+                            self.neupan_planner.set_reference_speed(self._ref_speed_eff)
 
                     # Smith Predictor — when enabled, plan from the state we
                     # PREDICT the robot will be in by the time this command takes
@@ -1490,6 +1533,11 @@ class neupan_core:
         out[1, 0] = 0.0
         return out
 
+    def follow_speed_callback(self, msg):
+        """Cache the reference speed the follow bridge asks for (used while fresh, see effective_ref_speed)."""
+        self._fspeed_asked = float(msg.data)
+        self._fspeed_t = time.time()
+
     # scan callback
     def follow_target_callback(self, msg):
         """Cache the latest FollowTarget masking circle in the map frame."""
@@ -1842,9 +1890,9 @@ class neupan_core:
             ps = PoseStamped()
             ps.header.frame_id = self.config["frame"]["map"]
 
-            ps.pose.position.x = point[0, 0]
-            ps.pose.position.y = point[1, 0]
-            ps.pose.orientation = self.yaw_to_quat(point[2, 0])
+            ps.pose.position.x = float(point[0, 0])
+            ps.pose.position.y = float(point[1, 0])
+            ps.pose.orientation = self.yaw_to_quat(float(point[2, 0]))
 
             path.poses.append(ps)
 
@@ -1855,8 +1903,8 @@ class neupan_core:
         if vel is None:
             return Twist()
 
-        speed = vel[0, 0]
-        steer = vel[1, 0]
+        speed = float(vel[0, 0])
+        steer = float(vel[1, 0])
 
         if self.stop or self.arrive:
             # print('stop flag true')
@@ -1898,8 +1946,8 @@ class neupan_core:
 
                 marker.id = index
                 marker.type = 1
-                marker.pose.position.x = point[0]
-                marker.pose.position.y = point[1]
+                marker.pose.position.x = float(point[0])
+                marker.pose.position.y = float(point[1])
                 marker.pose.position.z = 0.3
                 marker.pose.orientation = Quaternion()
 
@@ -1933,8 +1981,8 @@ class neupan_core:
 
                 marker.id = index
                 marker.type = 1
-                marker.pose.position.x = point[0]
-                marker.pose.position.y = point[1]
+                marker.pose.position.x = float(point[0])
+                marker.pose.position.y = float(point[1])
                 marker.pose.position.z = 0.3
                 marker.pose.orientation = Quaternion()
 
@@ -1981,7 +2029,7 @@ class neupan_core:
 
             marker.pose.position.x = marker_x
             marker.pose.position.y = marker_y
-            marker.pose.position.z = 0
+            marker.pose.position.z = 0.0
             marker.pose.orientation = self.yaw_to_quat(self.robot_state[2, 0])
 
         return marker
@@ -1991,10 +2039,11 @@ class neupan_core:
 
         quater = Quaternion()
 
-        quater.x = 0
-        quater.y = 0
-        quater.z = sin(yaw / 2)
-        quater.w = cos(yaw / 2)
+        # ROS 2 message fields reject ints (and numpy scalars that are not float subclasses)
+        quater.x = 0.0
+        quater.y = 0.0
+        quater.z = float(sin(yaw / 2))
+        quater.w = float(cos(yaw / 2))
 
         return quater
 

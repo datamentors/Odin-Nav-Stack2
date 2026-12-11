@@ -4,8 +4,8 @@
 #   ~/odin-perception/.venv/bin/python ~/odin_test/yolo_trt/export_onnx.py
 import json, os, sys, time
 
-GPU_DIR = os.path.expanduser("~/odin_test/yolo_gpu")
-OUT_DIR = os.path.expanduser("~/odin_test/yolo_trt")
+GPU_DIR = os.environ.get("YOLO_GPU_DIR") or os.path.expanduser("~/odin_test/yolo_gpu")      # the G1 sets it (ons2_g1_perception.sh)
+OUT_DIR = os.environ.get("YOLO_TRT_DIR") or os.path.expanduser("~/odin_test/yolo_trt")
 sys.path.insert(0, GPU_DIR)
 import yolo5_stubs  # noqa: E402
 yolo5_stubs.install()            # same empty modules as the GPU service, and NO pip installs from this process

@@ -45,3 +45,8 @@ ros_ws/src/yolo_ros/
 ros_ws/src/yolov5/
 ros_ws/src/odin_vlm_terminal/
 yolov5/
+
+# ROS 2 workspace build outputs
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/

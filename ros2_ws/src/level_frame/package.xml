@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>level_frame</name>
+  <version>0.1.0</version>
+  <description>Yaw-only "level" TF frame at the Odin1 sensor pose (odom -> odin1_level). A walking robot's
+    torso rolls and pitches; the 2D scan, the sliding map and the planners must not (docs/usage/G1_ODIN_INTEGRATION_PLAN.md, D6).</description>
+  <maintainer email="7281303+ElianoMarques@users.noreply.github.com">Datamentors</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>nav_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>tf2_ros</depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
