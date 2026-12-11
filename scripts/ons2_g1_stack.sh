@@ -26,8 +26,8 @@ TRACK_MIN_HITS=8 TRACK_TTL_S=60
 # in the mission manager's dynamic mode (Go2: 2 Hz tracks, 0.5 s).
 TRACK_RATE_HZ=5.0 DYNAMIC_REPLAN_SEC=0.25
 # Detector and tracker confidence floors (Go2: 0.25 / 0.3): the G1 saw ties, knives and scissors at 0.3-0.45 in the
-# semantic map. People come in at 0.9+; Florence finds are 0.8, so they pass.
-CONF_THRES=0.5 TRACK_MIN_CONF=0.5
+# semantic map. People come in at 0.9+; Florence finds are 0.8, so they pass. Raised 0.5 -> 0.6 after the second walking test.
+CONF_THRES=0.6 TRACK_MIN_CONF=0.6
 LOG_DIR="${ONS2_LOG_DIR:-/tmp/ons2_g1}"
 MOCK=0 MAP_NAME="empty" TILT=0 RB_PORT=9090 PERCEPTION=0 FLORENCE=true FOXGLOVE=0
 for a in "$@"; do
