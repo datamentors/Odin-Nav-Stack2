@@ -40,30 +40,66 @@ from rclpy.duration import Duration
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.time import Time
-from std_msgs.msg import Empty, String
+from std_msgs.msg import Empty, Float32, String
 from std_srvs.srv import SetBool, Trigger
 from vision_msgs.msg import Detection3DArray
 from visualization_msgs.msg import Marker, MarkerArray
 
 from .logic import console as C
+from .logic import follow as F
 from .logic import geometry as G
 from .rosutil import LATCHED, RELIABLE_1, RELIABLE_10, call_service, stamp_sec
 
-STANDOFF_GO, STANDOFF_FOLLOW = 0.8, 1.2
-FOLLOW_HZ, LOST_SEC, ASSOC_M = 2.0, 4.0, 1.5
+
+
+def _env_f(name, default):
+    """Distances and angles can be tuned on the robot without editing the file: GO2_<NAME>=<number>."""
+    try:
+        return float(os.environ.get("GO2_" + name, default))
+    except ValueError:
+        return float(default)
+
+
+# The values, names and reasons are those of the ROS 1 bridge (scripts/yolo_cmd_bridge.py, v4 of 3 Dec and v5 of
+# 11 Dec): read its comments. All distances are robot centre -> person centre.
+STANDOFF_GO = _env_f("STANDOFF_GO", 0.8)
+STANDOFF_GO_PERSON = _env_f("STANDOFF_GO_PERSON", 1.5)
+LOST_SEC, ASSOC_M = 4.0, 1.5
+FOLLOW_HZ = max(1.0, min(10.0, _env_f("FOLLOW_HZ", 5.0)))
+FOLLOW_REPORT_SEC = 0.4
+FOLLOW_MANUAL_PERIOD = 0.5
 FOLLOW_FRESH_SEC = 0.8
 FOLLOW_JUMP_M = 0.8
 FOLLOW_EMA = 0.6
-FOLLOW_GAP = 0.8
-FOLLOW_START_AHEAD = 0.6
-FOLLOW_KEEP_AHEAD = 0.2
-FOLLOW_STOP_M = 1.0
-FOLLOW_TURN_DEG = 25.0
-FOLLOW_MAX_BEARING = 60.0
+FOLLOW_GAP = _env_f("FOLLOW_GAP", 1.3)
+FOLLOW_START_AHEAD = _env_f("FOLLOW_START_AHEAD", 0.6)
+FOLLOW_KEEP_AHEAD = _env_f("FOLLOW_KEEP_AHEAD", 0.2)
+FOLLOW_STOP_M = _env_f("FOLLOW_STOP_M", 1.4)
+FOLLOW_TURN_DEG = _env_f("FOLLOW_TURN_DEG", 15.0)
+FOLLOW_TURN_PAUSE = _env_f("FOLLOW_TURN_PAUSE", 0.6)
+FOLLOW_TURN_LEAD_DEG = _env_f("FOLLOW_TURN_LEAD_DEG", 12.0)
+FOLLOW_MAX_BEARING = _env_f("FOLLOW_MAX_BEARING", 50.0)
+FOLLOW_REACQ_SPEED = 0.8
+FOLLOW_REACQ_MAX_M = 2.5
+FOLLOW_MASK_TOPIC = "/waypoint_manager/follow_target"
+FOLLOW_MASK_RADIUS = _env_f("FOLLOW_MASK_RADIUS", 0.45)
+FOLLOW_SEARCH_LIMIT_DEG = _env_f("FOLLOW_SEARCH_LIMIT_DEG", 120.0)
+FOLLOW_SPEED_TOPIC = "/neupan/follow_ref_speed"
+FOLLOW_NEAR_SPEED = _env_f("FOLLOW_NEAR_SPEED", 0.4)
+FOLLOW_FAR_SPEED = _env_f("FOLLOW_FAR_SPEED", 0.55)
+FOLLOW_FAR_START_M = _env_f("FOLLOW_FAR_START_M", 2.5)
+FOLLOW_FAR_FULL_M = _env_f("FOLLOW_FAR_FULL_M", 3.5)
+FOLLOW_FACE_DEG = _env_f("FOLLOW_FACE_DEG", 10.0)
+FOLLOW_MIN_SPEED = _env_f("FOLLOW_MIN_SPEED", 0.2)
 FOLLOW_MANUAL_BACK = 0.08
 FOLLOW_MANUAL_SIDE = 0.10
 FOLLOW_MANUAL_IDLE_M = 0.12
 FOLLOW_MANUAL_IDLE_DEG = 15.0
+FOLLOW_MANUAL_QUIET_S = _env_f("FOLLOW_MANUAL_QUIET_S", 3.0)
+
+
+def standoff_for(cls):
+    return STANDOFF_GO_PERSON if (cls or "").lower() == "person" else STANDOFF_GO
 DWELL_SEC = 3.0
 FLO_TTL = 600.0
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -85,7 +121,8 @@ class YoloCmdBridge(Node):
         self.numbered = []
         self.follow = {"on": False, "cls": None, "x": 0.0, "y": 0.0, "seen": 0.0, "searching": False,
                        "moving": False, "locked": False, "turning": False, "turned_at": 0.0, "prev": None,
-                       "cmd_at": 0.0, "gen": 0}
+                       "cmd_at": 0.0, "gen": 0, "bearing": 0.0, "search_on": False}
+        self.det_rate = F.RateMeter()
         self.flo = {"objs": [], "phrase": "", "t": 0.0}
         self.lock = threading.Lock()      # one command at a time, except 'stop'
         self.stop_gen = 0                 # +1 on every stop: a command that started earlier must not move
@@ -98,6 +135,14 @@ class YoloCmdBridge(Node):
         self.goal_pub = self.create_publisher(PoseStamped, "/move_base_simple/goal", RELIABLE_1)
         self.dyn_pub = self.create_publisher(PoseStamped, "/waypoint_manager/dynamic_goal", RELIABLE_1)
         self.stop_pub = self.create_publisher(Empty, "/neupan/stop", RELIABLE_1)
+        self.speed_pub = self.create_publisher(Float32, FOLLOW_SPEED_TOPIC, RELIABLE_1)
+        try:
+            from nav_interfaces.msg import FollowTarget
+            self._FollowTarget = FollowTarget
+            self.mask_pub = self.create_publisher(FollowTarget, FOLLOW_MASK_TOPIC, RELIABLE_1)
+        except ImportError:        # an older nav_interfaces build: follow works, NeuPAN keeps avoiding the person
+            self._FollowTarget = self.mask_pub = None
+            self.get_logger().warn("nav_interfaces/FollowTarget not built: no follow-target mask for NeuPAN")
         self.mk_pub = self.create_publisher(MarkerArray, "/object_markers", RELIABLE_1)
         self.flo_cmd_pub = self.create_publisher(String, "/florence/command", RELIABLE_1)
         self.goal_mk_pub = self.create_publisher(Marker, "/navigation_goal_marker", RELIABLE_1)
@@ -112,6 +157,7 @@ class YoloCmdBridge(Node):
         self.cli_cancel = self.create_client(Trigger, "/waypoint_manager/cancel", callback_group=self.cb)
         self._cli_start = None
         self._cli_turn = None
+        self._cli_search = None
         self.create_timer(1.0, self._markers, callback_group=self.cb)
 
         self.bb = logging.getLogger("follow_blackbox")
@@ -264,7 +310,9 @@ class YoloCmdBridge(Node):
             pass
 
     def _on_3d(self, m):
-        self.last3d.update(msg=m, t=time.time())
+        now = time.time()
+        self.det_rate.tick(now)
+        self.last3d.update(msg=m, t=now)
 
     def _on_cmd_vel(self, msg):
         v, vy, w = msg.linear.x, msg.linear.y, msg.angular.z
@@ -349,9 +397,52 @@ class YoloCmdBridge(Node):
         except Exception:  # noqa: BLE001
             pass
 
+    def publish_mask(self, valid, x=0.0, y=0.0):
+        """Follow-target mask for NeuPAN (odom frame). valid=False hands the person back to obstacle avoidance."""
+        if self.mask_pub is None:
+            return
+        m = self._FollowTarget()
+        m.header.frame_id, m.header.stamp = "odom", self.now_msg()
+        if valid:
+            try:
+                t = self._lookup("odom", self.map_frame, timeout=0.2)
+                ox, oy = G.point_to_map_xy((t.translation.x, t.translation.y, t.translation.z),
+                                           (t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w), x, y, 0.0)
+                m.x, m.y = float(ox), float(oy)
+            except Exception:  # noqa: BLE001
+                valid = False
+        m.radius, m.valid = (float(FOLLOW_MASK_RADIUS) if valid else 0.0), bool(valid)
+        self.mask_pub.publish(m)
+
+    def start_search(self, direction):
+        """Lost: turn in place toward where the person was last seen (mission_manager follow search; a new dynamic
+        goal or /neupan/stop ends it). Bounded by FOLLOW_SEARCH_LIMIT_DEG."""
+        f = self.follow
+        if FOLLOW_SEARCH_LIMIT_DEG <= 0:
+            return "search off"
+        try:
+            from nav_interfaces.srv import FollowSearch
+            if self._cli_search is None:
+                self._cli_search = self.create_client(FollowSearch, "/waypoint_manager/follow_search",
+                                                      callback_group=self.cb)
+            r = FollowSearch.Request()
+            r.direction = 1.0 if direction >= 0 else -1.0
+            r.last_bearing_rad = math.radians(f["bearing"])
+            r.step_deg, r.total_limit_deg, r.timeout_sec = 45.0, float(FOLLOW_SEARCH_LIMIT_DEG), 15.0
+            res = call_service(self._cli_search, r, 1.0)
+            self.blackbox("FOLLOW SEARCH %s -> %s %s" % ("left" if direction >= 0 else "right", res.accepted,
+                                                         res.message))
+            f["search_on"] = bool(res.accepted)
+            return ("turning %s to look for it" % ("left" if direction >= 0 else "right")) if res.accepted \
+                else "search refused (%s)" % res.message
+        except Exception as e:  # noqa: BLE001
+            self.blackbox("FOLLOW SEARCH failed: %s" % e)
+            return "search not available"
+
     def halt_everything(self):
         was = self.follow["on"]
         self.follow.update(on=False, moving=False)
+        self.publish_mask(False)
         self.stop_pub.publish(Empty())
         self.set_dynamic(False)
         self.cancel()
@@ -366,6 +457,7 @@ class YoloCmdBridge(Node):
         """A new goal or mission replaces follow mode."""
         if self.follow["on"]:
             self.follow.update(on=False, moving=False)
+            self.publish_mask(False)
             self.set_dynamic(False)
             self.blackbox("FOLLOW END: replaced by a new goal")
 
@@ -407,7 +499,7 @@ class YoloCmdBridge(Node):
 
     def hold(self, reason):
         f = self.follow
-        if f["moving"]:
+        if f["moving"] and not f["searching"]:
             self.stop_pub.publish(Empty())
             f["moving"] = False
             f["cmd_at"] = time.time()
@@ -441,12 +533,22 @@ class YoloCmdBridge(Node):
                 break
             try:
                 rx, ry, ryaw = self.robot_pose()
-                prev, f["prev"] = f["prev"], (rx, ry, ryaw)
-                if prev is not None:
-                    fwd, side, dyaw = G.motion_since(prev, rx, ry, ryaw)
-                    quiet = (not f["moving"] and not f["turning"] and time.time() - f["cmd_at"] > 1.5)
-                    if (fwd < -FOLLOW_MANUAL_BACK or abs(side) > FOLLOW_MANUAL_SIDE
-                            or (quiet and (abs(fwd) > FOLLOW_MANUAL_IDLE_M or abs(dyaw) > FOLLOW_MANUAL_IDLE_DEG))):
+                now = time.time()
+                prev = f["prev"]
+                if prev is None:
+                    f["prev"] = (rx, ry, ryaw, now)
+                elif now - prev[3] >= FOLLOW_MANUAL_PERIOD:
+                    f["prev"] = (rx, ry, ryaw, now)
+                else:
+                    prev = None           # the loop is faster than the takeover check; its thresholds are per 0.5 s
+                if prev is not None and f["prev"][3] != prev[3]:
+                    fwd, side, dyaw = G.motion_since(prev[:3], rx, ry, ryaw)
+                    quiet = (not f["moving"] and not f["turning"] and not f["search_on"]
+                             and time.time() - f["cmd_at"] > FOLLOW_MANUAL_QUIET_S)
+                    odd = (fwd < -FOLLOW_MANUAL_BACK or abs(side) > FOLLOW_MANUAL_SIDE
+                           or (quiet and (abs(fwd) > FOLLOW_MANUAL_IDLE_M or abs(dyaw) > FOLLOW_MANUAL_IDLE_DEG)))
+                    f["odd"] = f.get("odd", 0) + 1 if odd else 0
+                    if f["odd"] >= 2:
                         self.blackbox("FOLLOW MANUAL TAKEOVER: fwd=%.2f side=%.2f dyaw=%.0f quiet=%s robot=(%.2f, %.2f)"
                                       % (fwd, side, dyaw, quiet, rx, ry))
                         self.stop_all("Remote control detected (the robot moved by itself / backwards / sideways): "
@@ -457,15 +559,31 @@ class YoloCmdBridge(Node):
                          if not o["nodepth"] and o.get("mx") is not None]
                 best = min(cands, key=lambda o: math.hypot(o["mx"] - f["x"], o["my"] - f["y"]), default=None)
                 jump = math.hypot(best["mx"] - f["x"], best["my"] - f["y"]) if best else 99.0
-                if best and jump < (FOLLOW_JUMP_M if f["locked"] else ASSOC_M):
-                    a = FOLLOW_EMA if f["locked"] else 1.0
+                unseen = max(0.0, time.time() - f["seen"] - period)
+                reach = F.reacquire_reach(f["locked"], unseen, FOLLOW_JUMP_M, ASSOC_M, FOLLOW_REACQ_SPEED,
+                                          FOLLOW_REACQ_MAX_M)
+                if best and jump < reach:
+                    if f["searching"]:
+                        self.blackbox("FOLLOW REACQUIRED %s after %.1f s, %.2f m from the last position"
+                                      % (f["cls"], unseen, jump))
+                        if f.get("search_on"):
+                            self.set_dynamic(False)      # ends THEIR rotation search, then follow on
+                            self.set_dynamic(True)
+                            f["search_on"] = False
+                    a = FOLLOW_EMA if (f["locked"] and unseen <= 0.5) else 1.0
+                    if self.last3d.get("t") == f.get("frame_t"):
+                        a = 0.0           # the same camera frame as the last tick: nothing new to blend in
+                    f["frame_t"] = self.last3d.get("t")
                     f.update(x=(1 - a) * f["x"] + a * best["mx"], y=(1 - a) * f["y"] + a * best["my"],
                              seen=time.time(), searching=False, locked=True)
                     px, py = f["x"], f["y"]
                     L = math.hypot(px - rx, py - ry)
                     bearing = G.bearing_deg(px, py, rx, ry, ryaw)
+                    f["bearing"] = bearing
+                    self.publish_mask(True, px, py)
                     gx, gy, gyaw, _ = G.goal_in_front(px, py, rx, ry, FOLLOW_GAP)
                     ahead = G.ahead_of_robot(gx, gy, rx, ry, ryaw)
+                    v_ref = None
                     if f["turning"]:
                         what = "turning to face it"
                     elif L < FOLLOW_STOP_M:
@@ -475,12 +593,16 @@ class YoloCmdBridge(Node):
                         self.hold("person to the side (%.0f deg)" % bearing)
                         what = "to the side, stopped"
                     elif not f["moving"] and abs(bearing) > FOLLOW_TURN_DEG:
-                        if time.time() - f["turned_at"] > 1.5:
-                            self.turn_async(max(-90.0, min(90.0, bearing)))
+                        if time.time() - f["turned_at"] > FOLLOW_TURN_PAUSE:
+                            self.turn_async(F.turn_request_deg(bearing, FOLLOW_TURN_LEAD_DEG))
                             what = "turning to face it"
                         else:
                             what = "to the side, waiting"
                     elif ahead >= (FOLLOW_KEEP_AHEAD if f["moving"] else FOLLOW_START_AHEAD):
+                        v_ref = F.follow_speed(L, bearing, FOLLOW_NEAR_SPEED, FOLLOW_FAR_SPEED, FOLLOW_FAR_START_M,
+                                               FOLLOW_FAR_FULL_M, FOLLOW_FACE_DEG, FOLLOW_MAX_BEARING,
+                                               FOLLOW_MIN_SPEED)
+                        self.speed_pub.publish(Float32(data=float(v_ref)))   # before the goal: planned at this speed
                         self.dyn_pub.publish(self.pose_stamped(gx, gy, gyaw))
                         f["moving"] = True
                         f["cmd_at"] = time.time()
@@ -493,16 +615,24 @@ class YoloCmdBridge(Node):
                             f["cmd_at"] = time.time()
                         f["moving"] = False
                         what = "close enough, waiting"
-                    self.blackbox("FOLLOW %s person=(%.2f, %.2f) L=%.2f bearing=%.0f robot=(%.2f, %.2f, %.0f deg) "
-                                  "goal=(%.2f, %.2f) ahead=%.2f -> %s"
-                                  % (f["cls"], px, py, L, bearing, rx, ry, math.degrees(ryaw), gx, gy, ahead, what))
-                    self.say(C.follow_line(f["cls"], L, bearing, what))
+                    if what != f.get("said") or time.time() - f.get("said_at", 0.0) >= FOLLOW_REPORT_SEC:
+                        f["said"], f["said_at"] = what, time.time()
+                        self.blackbox("FOLLOW %s person=(%.2f, %.2f) L=%.2f bearing=%.0f robot=(%.2f, %.2f, %.0f deg) "
+                                      "goal=(%.2f, %.2f) ahead=%.2f det=%.1fHz%s -> %s"
+                                      % (f["cls"], px, py, L, bearing, rx, ry, math.degrees(ryaw), gx, gy, ahead,
+                                         self.det_rate.hz(time.time()),
+                                         " v_ref=%.2f" % v_ref if v_ref is not None else "", what))
+                        self.say(C.follow_line(f["cls"], L, bearing, what))
                 else:
                     if time.time() - f["seen"] > 1.0:
                         self.hold("person not seen for %.1f s" % (time.time() - f["seen"]))
+                    if time.time() - f["seen"] > 2.0:
+                        self.publish_mask(False)         # do not walk into a person we no longer see
                     if time.time() - f["seen"] > LOST_SEC and not f["searching"]:
                         f["searching"] = True
                         self.blackbox("FOLLOW LOST %s" % f["cls"])
+                        how = self.start_search(f["bearing"]) if not f["turning"] else "search skipped (turning)"
+                        self.blackbox("FOLLOW LOST: %s" % how)
                         self.say(C.follow_lost_line(f["cls"], LOST_SEC))
             except Exception as e:  # noqa: BLE001
                 self.get_logger().warn("follow: %s" % e, throttle_duration_sec=5.0)
@@ -515,13 +645,15 @@ class YoloCmdBridge(Node):
             if re.match(r"^f\d+$", t):
                 o = next((x for x in self.flo_alive() if x["id"].lower() == t), None)
                 if o:
-                    targets.append({"tag": o["id"], "name": o["name"], "mx": o["mx"], "my": o["my"]})
+                    targets.append({"tag": o["id"], "name": o["name"], "mx": o["mx"], "my": o["my"],
+                                    "standoff": standoff_for(o["name"])})
                 else:
                     missing.append(t.upper())
             elif t.isdigit():
                 o = next((x for x in self.numbered if x.get("n") == int(t)), None)
                 if o and o.get("mx") is not None:
-                    targets.append({"tag": "#" + t, "name": o["cls"], "mx": o["mx"], "my": o["my"]})
+                    targets.append({"tag": "#" + t, "name": o["cls"], "mx": o["mx"], "my": o["my"],
+                                    "standoff": standoff_for(o["cls"])})
                 else:
                     missing.append("#" + t)
             else:
@@ -535,10 +667,10 @@ class YoloCmdBridge(Node):
         wps, lines = [], []
         for i, t in enumerate(targets):
             L = math.hypot(t["mx"] - px, t["my"] - py)
-            if i == 0 and L < STANDOFF_GO + 0.6:
+            if i == 0 and L < t["standoff"] + 0.6:
                 lines.append("  -  %s %s: only %.1f m away, skipped (already in front)" % (t["tag"], t["name"], L))
                 continue
-            g, how = self.reachable_goal(t["mx"], t["my"], px, py, STANDOFF_GO)
+            g, how = self.reachable_goal(t["mx"], t["my"], px, py, t["standoff"])
             if g is None:
                 lines.append("  -  %s %s: no free spot around it (%s), skipped" % (t["tag"], t["name"], how))
                 continue
@@ -626,10 +758,11 @@ class YoloCmdBridge(Node):
                 return
             rx, ry = self.robot_xy()
             L = math.hypot(o["mx"] - rx, o["my"] - ry)
-            if L < STANDOFF_GO + 0.6:
+            so = standoff_for(o["name"])
+            if L < so + 0.6:
                 self.say("> %s\n%s %s is only %.1f m away: already in front of it." % (cmd, o["id"], o["name"], L))
                 return
-            g, how = self.reachable_goal(o["mx"], o["my"], rx, ry, STANDOFF_GO)
+            g, how = self.reachable_goal(o["mx"], o["my"], rx, ry, so)
             if g is None:
                 self.say("> %s\nCannot reach %s %s (%.1f m): no free spot around it (%s)."
                          % (cmd, o["id"], o["name"], L, how))
@@ -649,11 +782,12 @@ class YoloCmdBridge(Node):
                 return
             rx, ry = self.robot_xy()
             if c["verb"] == "go":
-                _, _, _, L = G.goal_in_front(o["mx"], o["my"], rx, ry, STANDOFF_GO)
-                if L < STANDOFF_GO + 0.6:
+                so = standoff_for(o["cls"])
+                _, _, _, L = G.goal_in_front(o["mx"], o["my"], rx, ry, so)
+                if L < so + 0.6:
                     self.say("> %s\n%s #%d is only %.1f m away: already in front of it." % (cmd, o["cls"], n, L))
                     return
-                g, how = self.reachable_goal(o["mx"], o["my"], rx, ry, STANDOFF_GO)
+                g, how = self.reachable_goal(o["mx"], o["my"], rx, ry, so)
                 if g is None:
                     self.say("> %s\nCannot reach %s #%d (%.1f m, %s): no free spot around it (%s)."
                              % (cmd, o["cls"], n, L, o["side"], how))
@@ -677,13 +811,17 @@ class YoloCmdBridge(Node):
                 self.follow["gen"] += 1
                 self.follow.update(on=True, cls=o["cls"], x=o["mx"], y=o["my"], seen=time.time(), searching=False,
                                    moving=False, locked=False, turning=False, turned_at=0.0, prev=None,
-                                   cmd_at=time.time())
-                self.blackbox("FOLLOW START %s #%d at map (%.2f, %.2f), %.2f m %s; robot=(%.2f, %.2f)"
-                              % (o["cls"], n, o["mx"], o["my"], o["dist"], o["side"], rx, ry))
+                                   cmd_at=time.time(), bearing=0.0, search_on=False, odd=0, frame_t=None,
+                                   said=None, said_at=0.0)
+                self.blackbox("FOLLOW START %s #%d at map (%.2f, %.2f), %.2f m %s; robot=(%.2f, %.2f); loop %.0f Hz, "
+                              "detections %.1f Hz"
+                              % (o["cls"], n, o["mx"], o["my"], o["dist"], o["side"], rx, ry, FOLLOW_HZ,
+                                 self.det_rate.hz(time.time())))
                 threading.Thread(target=self.follow_loop, args=(self.follow["gen"],), daemon=True).start()
-                self.say("> %s\nFollowing %s #%d (%.1f m, %s): it walks when the person is > ~1.4 m away and "
-                         "stops ~1.2 m from them, turns to face them, never backwards. 'stop' to end."
-                         % (cmd, o["cls"], n, o["dist"], o["side"]))
+                self.say("> %s\nFollowing %s #%d (%.1f m, %s): it first turns to face them, walks when they are "
+                         "> ~%.1f m away and stops ~%.1f m from them, never backwards. 'stop' to end."
+                         % (cmd, o["cls"], n, o["dist"], o["side"], FOLLOW_GAP + FOLLOW_START_AHEAD,
+                            FOLLOW_GAP + 0.45))
             return
         # list | <word> | anything else (ROS 1: typed into THEIR object_query_node, then our table)
         their = self.type_into_their_node(cmd)
