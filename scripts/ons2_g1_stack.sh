@@ -25,6 +25,9 @@ TRACK_MIN_HITS=8 TRACK_TTL_S=60
 # Follow (the supervisor's nav follow): tracks are published 5 times a second, and a moving goal is replanned every 0.25 s
 # in the mission manager's dynamic mode (Go2: 2 Hz tracks, 0.5 s).
 TRACK_RATE_HZ=5.0 DYNAMIC_REPLAN_SEC=0.25
+# Detector and tracker confidence floors (Go2: 0.25 / 0.3): the G1 saw ties, knives and scissors at 0.3-0.45 in the
+# semantic map. People come in at 0.9+; Florence finds are 0.8, so they pass.
+CONF_THRES=0.5 TRACK_MIN_CONF=0.5
 LOG_DIR="${ONS2_LOG_DIR:-/tmp/ons2_g1}"
 MOCK=0 MAP_NAME="empty" TILT=0 RB_PORT=9090 PERCEPTION=0 FLORENCE=true FOXGLOVE=0
 for a in "$@"; do
@@ -123,7 +126,7 @@ if [[ "${PERCEPTION}" -eq 1 ]]; then
   FRAME_SERVER=false; [[ "${FLORENCE}" = true && -d /opt/odin-perception ]] && FRAME_SERVER=true
   start perception ros2 launch go2_agx_ros2 go2_agx_perception.launch.py rgb_topic:=/odin1/image/undistorted \
     depth_topic:=/odin1/depth_img_competetion camera_frame:=camera_0 "calib_file:=${CALIB}" cmd_bridge:=false cloud:=false lidar_depth:=true \
-    "florence:=${FLORENCE}" tracks:=true "track_min_hits:=${TRACK_MIN_HITS}" "track_ttl_s:=${TRACK_TTL_S}" "track_rate_hz:=${TRACK_RATE_HZ}" "frame_server:=${FRAME_SERVER}" odin_perception_dir:=/opt/odin-perception "log_dir:=${LOG_DIR}"
+    "florence:=${FLORENCE}" tracks:=true "track_min_hits:=${TRACK_MIN_HITS}" "track_ttl_s:=${TRACK_TTL_S}" "track_rate_hz:=${TRACK_RATE_HZ}" "conf_thres:=${CONF_THRES}" "track_min_conf:=${TRACK_MIN_CONF}" "frame_server:=${FRAME_SERVER}" odin_perception_dir:=/opt/odin-perception "log_dir:=${LOG_DIR}"
 fi
 if [[ "${FOXGLOVE}" -eq 1 ]]; then
   start foxglove ros2 run foxglove_bridge foxglove_bridge --ros-args -p address:=127.0.0.1 -p port:=8765 -p send_buffer_limit:=200000000
