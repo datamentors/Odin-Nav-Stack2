@@ -128,6 +128,28 @@ map, so they can be used by `go F#`.
   withdrawn and the robot turns toward the side the person left by (mission_manager follow search, at most 120°).
   `go N` to a person stops 1.5 m in front of them (objects: 0.8 m). A second `follow N` replaces the running follow;
   a single `go` ends it.
+- **Follow reacts faster** (11 Dec 2026, Porto Bay demo: "slow, a person who steps to the side leaves the picture").
+  What was found in the code, and what changed (`scripts/yolo_cmd_bridge.py`, same in the ROS 2 bridge):
+  - *The loop ran at 2 Hz and the mission manager replans a follow goal at most every 0.5 s*, so a goal could be built
+    from a position up to ~1 s old. The person is now tracked at 5 Hz (`GO2_FOLLOW_HZ`); each goal is at most 0.2 s
+    old. The detector gives ~10 Hz on the GPU path and ~4 Hz on the PyTorch fallback (§6); the lidar depth image it
+    reads distances from is slower (~2-3 Hz), so a distance can be ~0.4 s old while the bearing is fresh. The black
+    box logs the measured detection rate on every FOLLOW line (`det=... Hz`). The mission manager's own limit is
+    `dynamic_replan_cooldown_sec` (0.5 s, unchanged): `DYNAMIC_REPLAN_COOLDOWN_SEC=0.3` when starting ONS2 lowers it.
+  - *The in-place turn stopped ~20° short.* `/atomic_move/turn` returns once it is within its tolerance of the
+    request (20°, `mission_manager.launch`): asked for 16° it did not move, asked for 40° it stopped about 20° short,
+    so after "turning to face it" the person was still off-centre. The bridge now asks for the bearing plus
+    `GO2_FOLLOW_TURN_LEAD_DEG` (12°) on the same side.
+  - *While walking, nothing made it turn toward a person drifting to the side* until they were 50° off, where it
+    stopped. The bridge now sends NeuPAN a reference speed with every follow goal (`/neupan/follow_ref_speed`,
+    `follow_speed` block in `robots/go2_agx/neupan/config.yaml`): with the person more than 10° to a side it slows
+    down (to 0.2 m/s at 50°), so NeuPAN, which is diff-drive with a capped turn rate, turns toward them on a tighter
+    arc. Motion still comes only from NeuPAN (goal + reference speed): obstacle avoidance and the no-reverse rule apply.
+  - *Speed by distance:* the same reference speed rises from 0.4 m/s at 2.5 m to `GO2_FOLLOW_FAR_SPEED` (0.55) at
+    3.5 m. NeuPAN clamps it to `planner.yaml` `max_speed`, which is 0.4 m/s today, **so the robot does not go faster
+    than before until an operator raises `max_speed` to `[0.6, 0.6]`** (`ref_speed` stays 0.4, so go-to is unchanged).
+    That is a decision for a cleared area with someone at the remote, not a default.
+  - NeuPAN returns to its own `ref_speed` 1.5 s after the last message, so go-to and missions are not affected.
 - **NeuPAN latency compensation** (4 Dec 2026): `smith_predictor.enable: true` in `robots/go2_agx/neupan/config.yaml`.
   NeuPAN plans in 40-150 ms on the Go2 (0.1 s step) and without it goto and follow weaved: the angular speed swung
   between +0.6 and -0.6 rad/s every 3-4 s (`follow_blackbox.log`, 4 Dec).
@@ -416,6 +438,12 @@ computer and the AGX, with the same values. The scripts stop with a message whil
 | `GO2_FOLLOW_STOP_M` | `1.4` | Follow: person closer than this, stop at once |
 | `GO2_FOLLOW_TURN_DEG` / `GO2_FOLLOW_TURN_PAUSE` | `15` / `0.6` | Follow: turn in place to face the person beyond this angle, at most once per this many seconds |
 | `GO2_FOLLOW_MAX_BEARING` | `50` | Follow: walking and the person more than this to a side, stop and turn |
+| `GO2_FOLLOW_HZ` | `5` | Follow: how often the person is tracked and a goal refreshed (1-10) |
+| `GO2_FOLLOW_TURN_LEAD_DEG` | `12` | Follow: added to an in-place turn so it ends facing the person (the turn service stops 20° short); 0 = as before |
+| `GO2_FOLLOW_FACE_DEG` / `GO2_FOLLOW_MIN_SPEED` | `10` / `0.2` | Follow: walking and the person beyond this angle, slow down toward this speed (reached at `GO2_FOLLOW_MAX_BEARING`) so NeuPAN turns toward them |
+| `GO2_FOLLOW_NEAR_SPEED` / `GO2_FOLLOW_FAR_SPEED` | `0.4` / `0.55` | Follow: reference speed near the person / when far. Clamped by NeuPAN to `planner.yaml` `max_speed` (0.4 today) |
+| `GO2_FOLLOW_FAR_START_M` / `GO2_FOLLOW_FAR_FULL_M` | `2.5` / `3.5` | Follow: the speed rises from near to far between these distances |
+| `DYNAMIC_REPLAN_COOLDOWN_SEC` (ONS2 start script) | `0.5` | Follow: the mission manager replans a follow goal at most this often |
 | `GO2_FOLLOW_SEARCH_LIMIT_DEG` | `120` | Follow: when lost, turn toward the side the person left by, at most this far (0 = off) |
 | `GO2_FOLLOW_MASK_RADIUS` | `0.45` | Follow: radius of the follow-target mask sent to NeuPAN |
 | `GO2_FOLLOW_MANUAL_QUIET_S` | `3.0` | Follow: motion this long after the bridge's last command counts as the remote (two loops in a row stop the follow) |

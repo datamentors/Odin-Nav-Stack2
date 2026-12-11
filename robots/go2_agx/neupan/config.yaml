@@ -181,3 +181,14 @@ follow_target:
   topic: "/waypoint_manager/follow_target"
   stale_sec: 2.0
   suspend_escape: true
+
+# Follow reference speed (upstream: absent = disabled).
+# go2_agx (11 Dec): ENABLED. While following, scripts/yolo_cmd_bridge.py publishes the speed it wants here (std_msgs/
+# Float32, m/s): faster when the person is far, slower when they are to a side so NeuPAN turns toward them on a tighter
+# arc. It is clamped to [min, planner.yaml max_speed] (0.4 m/s today, so it cannot go faster than before until
+# max_speed is raised) and ignored stale_sec after the last message: go-to and missions keep planner.yaml ref_speed.
+follow_speed:
+  enable: true
+  topic: "/neupan/follow_ref_speed"
+  stale_sec: 1.5
+  min: 0.2
