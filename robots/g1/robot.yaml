@@ -41,7 +41,7 @@ geometry:
 bridge:
   common:
     cmd_vel_topic: /cmd_vel
-    max_linear_vel: 0.40
+    max_linear_vel: 0.60
     max_angular_vel: 0.35
     cmd_vel_timeout: 0.25
   ros2:
