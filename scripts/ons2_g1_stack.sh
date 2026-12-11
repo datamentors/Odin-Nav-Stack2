@@ -19,6 +19,9 @@
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Semantic map: a detection has to repeat 8 times before the object counts as tracked, and it is forgotten 60 s after
+# it was last seen (the tracker's defaults, 3 and 900 s, suit the Go2).
+TRACK_MIN_HITS=8 TRACK_TTL_S=60
 LOG_DIR="${ONS2_LOG_DIR:-/tmp/ons2_g1}"
 MOCK=0 MAP_NAME="empty" TILT=0 RB_PORT=9090 PERCEPTION=0 FLORENCE=true FOXGLOVE=0
 for a in "$@"; do
@@ -117,7 +120,7 @@ if [[ "${PERCEPTION}" -eq 1 ]]; then
   FRAME_SERVER=false; [[ "${FLORENCE}" = true && -d /opt/odin-perception ]] && FRAME_SERVER=true
   start perception ros2 launch go2_agx_ros2 go2_agx_perception.launch.py rgb_topic:=/odin1/image/undistorted \
     depth_topic:=/odin1/depth_img_competetion camera_frame:=camera_0 "calib_file:=${CALIB}" cmd_bridge:=false cloud:=false lidar_depth:=true \
-    "florence:=${FLORENCE}" tracks:=true "frame_server:=${FRAME_SERVER}" odin_perception_dir:=/opt/odin-perception "log_dir:=${LOG_DIR}"
+    "florence:=${FLORENCE}" tracks:=true "track_min_hits:=${TRACK_MIN_HITS}" "track_ttl_s:=${TRACK_TTL_S}" "frame_server:=${FRAME_SERVER}" odin_perception_dir:=/opt/odin-perception "log_dir:=${LOG_DIR}"
 fi
 if [[ "${FOXGLOVE}" -eq 1 ]]; then
   start foxglove ros2 run foxglove_bridge foxglove_bridge --ros-args -p address:=127.0.0.1 -p port:=8765 -p send_buffer_limit:=200000000

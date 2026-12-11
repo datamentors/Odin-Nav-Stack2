@@ -147,6 +147,8 @@ Prior art: `scripts/eval/groot_16_sonic/run_groot_sonic_bridge.py` (branch `orig
 2. SONIC fork change so one manager takes both the remote and the `planner` topic (restores Start/Select/sticks and remote mapping); needs the owners.
 3. Keep `gamepad_manager` and add a planner subscriber to it (fork change; keeps the remote, no `zmq_manager` migration).
 
+*Prepared, not adopted (2026-12-11):* a variant of option 2 that touches only `zmq_manager.hpp` and the remote feed in `g1_deploy_onnx_ref.cpp` (Select+A = emergency stop; sticks take over from the planner stream while armed, nav resumes after 1 s released and an idle planner frame). It is parked on the local branch `wip/g1-remote-override` of GR00T-WholeBodyControl (built and linked on the robot once; never tried with the remote), because the demo avoids a patched SONIC for now.
+
 ## 4. Materials needed to start
 
 **Hardware:** Odin1 (firmware v0.14.x), short USB3 cable with strain relief, 12 V feed (XT30→DC5521, fuse), damped bracket, G1 EDU on a gantry/harness, **hardware e-stop/kill within reach**, wired remote (for firmware-level damping tests), spotter; spare compute option (Orin NX/AGX module within the ~3 kg payload [verify]); x86 Ubuntu machine for the SONIC MuJoCo sim and bridge tests.
@@ -399,5 +401,6 @@ The robot (now `unitree@192.168.10.222` after a reboot with a new battery) hung 
   3. `zmq_manager` has two start paths: `command start=1` counts only in PLANNER mode, but the motion server's heartbeat (`planner=0`) puts SONIC in STREAMED mode at once, where start is the pose interface's `]` key. `Controller._start_via_motion_server` now sends both.
   4. The supervisor status exposes 8 controller lines while SONIC prints ~150/s: `--controller-log FILE` writes the output (minus the per-frame ZMQ noise) to a file, reset at each start.
 - **Observed, not understood:** the first ~10 s of the mission the planner asked for a turn in place, which the relay drops by design (141 frames dropped over the run); while walking the Odin yaw swung between about 0.6 and 2.2 rad, so the path was curved. Either the Odin axis/sign convention is off or the sensor moves with the torso; the operator said afterwards that it "seems to have worked".
+- **Semantic map (G1 stack):** `ons2_g1_stack.sh` starts the tracker with `track_min_hits:=8` (an object counts as tracked after 8 detections, Go2 default 3) and `track_ttl_s:=60` (forgotten 60 s after it was last seen, Go2 default 900 s); the tracker lives in the `ons2-g1` container, so stopping the stack also empties the map.
 - **Still unverified on the real robot:** backward and sideways walking; turn-in-place; the 1 s planner timeout when the bridge stops sending; behaviour of the remote e-stop under `zmq_manager` (it does not work; only the software `o` key and `EMERGENCY_STOP.sh`); walking on the ground instead of the crane; a mission longer than ~2 m.
 - **State left behind:** disarmed, SONIC, nav stack and the test supervisor stopped; the production service running again (v1.8.1, no nav module). Deploying the new supervisor to production (`scripts/g1/deploy.sh`) is still not done and needs the operator.
