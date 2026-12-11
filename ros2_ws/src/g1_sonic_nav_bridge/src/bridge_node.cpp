@@ -54,12 +54,11 @@ public:
     p.direction_hysteresis = declare_parameter<double>("direction_hysteresis", p.direction_hysteresis);
     p.facing_hysteresis = declare_parameter<double>("facing_hysteresis", p.facing_hysteresis);
     p.speed_hysteresis = declare_parameter<double>("speed_hysteresis", p.speed_hysteresis);
-    p.turn_in_place = declare_parameter<bool>("turn_in_place", p.turn_in_place);
     core_ = std::make_unique<NavCore>(p);
 
     const auto cmd_topic = declare_parameter<std::string>("cmd_vel_topic", "/cmd_vel");
     const auto odom_topic = declare_parameter<std::string>("odom_topic", "/odin1/odometry");
-    const double rate = declare_parameter<double>("rate_hz", 10.0);
+    const double rate = declare_parameter<double>("rate_hz", 20.0);
     enable_output_ = declare_parameter<bool>("enable_output", false);
     const auto sink_kind = declare_parameter<std::string>("sink", "none");      // none | zmq_push | zmq_pub
     const auto endpoint = declare_parameter<std::string>("endpoint", "tcp://127.0.0.1:5560");

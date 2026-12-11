@@ -14,6 +14,8 @@
 //    psi integrates the commanded yaw rate and is kept within `yaw_lead_max` of the measured heading.
 //  * A cmd_vel older than `stale_timeout` yields an explicit IDLE command (SONIC's own 1 s auto-IDLE is a
 //    backstop only).
+//  * Turning in place is an IDLE command whose `facing` target moves (SONIC turns toward `facing` when the movement
+//    vector is zero, as the gamepad/keyboard "turn in place" does); SLOW_WALK with a zero vector is never sent.
 //  * Outputs are held (not changed) while they move less than the hysteresis thresholds, because SONIC
 //    replans on every change of direction, speed, facing or mode.
 #pragma once
@@ -31,18 +33,17 @@ struct NavParams
   double speed_floor = 0.20;       // m/s: SLOW_WALK's documented minimum
   double speed_cap = 0.40;         // m/s: cap on the commanded speed
   double lateral_cap = 0.30;       // m/s: cap on |vy| before combining with vx
-  double yaw_rate_cap = 0.80;      // rad/s: cap on |wz| used to move the heading target
-  double turn_deadband = 0.05;     // rad/s: |wz| below this is ignored
+  double yaw_rate_cap = 0.35;      // rad/s: cap on |wz| used to move the heading target (SONIC turns slowly: with 0.8 the
+                                   // target ran ahead of the body and the heading weaved by +-0.8 rad)
+  double turn_deadband = 0.08;     // rad/s: |wz| below this is ignored
   double max_accel = 0.50;         // m/s^2: speed change limit while walking
   double walk_exit_ratio = 0.60;   // stop walking when speed < floor * ratio (start needs >= floor)
   double stale_timeout = 0.25;     // s without cmd_vel -> IDLE
   double odom_timeout = 0.50;      // s without a heading -> fall back to the commanded target
-  double yaw_lead_max = 0.70;      // rad: max |target - measured heading|
+  double yaw_lead_max = 0.25;      // rad: max |target - measured heading|
   double direction_hysteresis = 0.0873;  // rad (5 deg)
   double facing_hysteresis = 0.0524;     // rad (3 deg)
   double speed_hysteresis = 0.05;        // m/s
-  bool turn_in_place = true;       // zero translation + yaw rate: turn toward the target in turn_mode
-  Mode turn_mode = Mode::kSlowWalk;      // [verify on the gantry: does IDLE turn toward `facing`?]
 };
 
 struct NavStatus

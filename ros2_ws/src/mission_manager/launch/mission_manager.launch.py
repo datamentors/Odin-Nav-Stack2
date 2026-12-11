@@ -23,6 +23,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
@@ -41,6 +42,8 @@ def generate_launch_description():
     goal_topic = LaunchConfiguration('goal_topic')
     enable_topic = LaunchConfiguration('enable_topic')
     planner_cmd_vel_topic = LaunchConfiguration('planner_cmd_vel_topic')
+    enable_dynamic_mode = LaunchConfiguration('enable_dynamic_mode')
+    dynamic_replan_cooldown_sec = LaunchConfiguration('dynamic_replan_cooldown_sec')
 
     declare_mode = DeclareLaunchArgument(
         'navigation_mode',
@@ -66,6 +69,12 @@ def generate_launch_description():
     declare_goal_topic = DeclareLaunchArgument('goal_topic', default_value='/sru/goal_pose')
     declare_enable_topic = DeclareLaunchArgument('enable_topic', default_value='/sru/cmd_vel_enable')
     declare_planner_cmd_vel = DeclareLaunchArgument('planner_cmd_vel_topic', default_value='/sru/cmd_vel')
+    declare_dynamic_mode = DeclareLaunchArgument(
+        'enable_dynamic_mode', default_value='false',
+        description='Dynamic (follow) mode: goals published to the dynamic goal topic are planned continuously')
+    declare_dynamic_cooldown = DeclareLaunchArgument(
+        'dynamic_replan_cooldown_sec', default_value='0.5',
+        description='Minimum seconds between two plans of a moving dynamic goal')
 
     params = {
         # Coordinate frames and service/action endpoints
@@ -101,9 +110,9 @@ def generate_launch_description():
         'nav_stall_timeout_sec': 15.0,
         'alignment_watchdog_timeout_sec': 25.0,
         'handover_settle_sec': 0.2,
-        # Dynamic target following mode (disabled by default)
-        'enable_dynamic_mode': False,
-        'dynamic_replan_cooldown_sec': 0.5,
+        # Dynamic target following mode (launch arguments; disabled by default)
+        'enable_dynamic_mode': ParameterValue(enable_dynamic_mode, value_type=bool),
+        'dynamic_replan_cooldown_sec': ParameterValue(dynamic_replan_cooldown_sec, value_type=float),
         'dynamic_goal_topic': '/waypoint_manager/dynamic_goal',
         # Stepped rotation search on target loss (disabled by default)
         'enable_follow_search': False,
@@ -146,5 +155,7 @@ def generate_launch_description():
         declare_goal_topic,
         declare_enable_topic,
         declare_planner_cmd_vel,
+        declare_dynamic_mode,
+        declare_dynamic_cooldown,
         node,
     ])

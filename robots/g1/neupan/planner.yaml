@@ -22,7 +22,7 @@ collision_threshold: 0.05
 # robot
 robot:
   kinematics: 'diff'
-  max_speed: [0.40, 0.80]
+  max_speed: [0.40, 0.35]   # [m/s, rad/s]: the yaw limit matches the bridge (SONIC turns slowly; 0.8 made the heading weave)
   max_acce: [0.50, 1.00]
   length: 0.30
   width: 0.55

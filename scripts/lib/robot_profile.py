@@ -104,6 +104,7 @@ def map_planner_parameters(profile: dict) -> dict:
         'line_of_sight_safe_distance': float,
         'smoothing_iterations': int,
         'smoothing_max_deviation_m': float,
+        'path_min_clear_m': float,
     }
     return {k: fn(nav[k]) for k, fn in cast.items() if k in nav}
 
