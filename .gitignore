@@ -75,3 +75,6 @@ ros2_ws/src/terrain_corridor/
 ros2_ws/src/terrain_map_msgs/
 ros2_ws/src/topo_planner_ros2/
 ros2_ws/scripts/mock_depth_publisher.py
+
+# go2_agx ROS 2 port: Docker test output
+go2_agx/ros2/test/out/
