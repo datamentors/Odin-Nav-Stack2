@@ -64,8 +64,8 @@ navigation:
   # about -1.04 m (1 m range) to -1.16 m (5 m) below the sensor, so the lower edge is 14-26 cm above the floor; re-check
   # standing on the floor. Obstacles below the band (curbs, cables) and above it are not in the map.   [measure]
   # 2026-12-11 (after the walking test: random points in front of the robot, floor leaking in while the torso pitches):
-  # lower edge +25 cm (-0.65, about 40-50 cm above the floor) and upper edge +15 cm (+0.30).   [tune]
-  min_height: -0.65
+  # lower edge -0.80 (about 25-35 cm above the floor; -0.65 was tried first and then relaxed) and upper edge +15 cm (+0.30).   [tune]
+  min_height: -0.80
   max_height: 0.30
   local_planner: neupan
   navigation_mode: replan_periodic
