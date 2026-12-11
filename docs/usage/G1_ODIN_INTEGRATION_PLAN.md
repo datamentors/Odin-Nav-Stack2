@@ -412,7 +412,7 @@ The robot (now `unitree@192.168.10.222` after a reboot with a new battery) hung 
 - Open, same cause: turn-in-place (start or final heading alignment) is dropped by the relay. Next: verify SONIC's in-place turn on the gantry with the user's approval, or set the goal yaw to the arrival heading so ALIGNING has nothing to turn.
 - The Unitree remote (Select+A e-stop, stick takeover) was prototyped on a SONIC branch and parked; see `G1_SONIC_REMOTE_PROPOSAL.md`.
 
-### 12.8 Fixes after the fourth run (walking, no crane) - code only, not yet run on the robot
+### 12.8 Fixes after the fourth run (walking, no crane); run on the robot in 12.10
 
 The fourth run walked stably without the crane. Report: goals worked only in clear space, turning in place failed, the heading weaved, follow was missing. Changes (Odin-Nav-Stack2 unless noted):
 
@@ -433,4 +433,25 @@ Applied on top of 12.8 and the speed/clutter tuning: NeuPAN latency predictor on
 reference speed (0.50 to 0.60 m/s by distance, down to 0.20 with the person off to a side), the reacquire reach that grows
 with the time unseen, and the follow-target mask. Details, what was left out and why: `G1_FOLLOW_GO2_PORT.md`. To judge on
 the robot: weave on a 2 m goal, follow with the person stepping aside.
+
+### 12.10 Fifth run: the robot walking by itself, no crane (2026-12-11) - results and limitations
+
+Operator's report of the run with the 12.8 fixes and the later tuning (clearance 0.05, IDLE in-place turn, yaw cap 0.35, bridge 20 Hz, tracker 5 Hz, dynamic mode with a 0.25 s replan, confidence floors 0.6, height band -0.80..+0.30, speed cap 0.6 with NeuPAN reference 0.5). The Go2 latency/follow port (12.9) is on top; the operator reports it tested on the robot, the numbers (weave, follow behaviour) are not recorded here yet.
+
+**What worked on the real robot, walking on its own feet**
+- Arming and disarming; SONIC stays in control and standing between missions.
+- Find (Florence) followed by a goto: "blue box", reached within 0.03 m.
+- A 5 m goto.
+- Turn in place (IDLE frame with a moving facing target).
+- Follow by track id, in bursts.
+
+**What did not work, or is not verified (limitations)**
+- *Follow loses the person* when they leave the camera's 90 degree view or the tracker gives them a new id. The reacquire reach (12.9) helps with the id switch; nothing yet turns the robot toward the side the person left by (the Go2 does it with the mission manager's follow search, which uses `/atomic_move/turn`; the G1 would do it in `g1_follow`).
+- *Pose jump:* after the last goto the pose jumped back toward the start spot, probably the Odin relocalization slipping. Not diagnosed.
+- *Goto to a robot dog* overshot and circled its goal near the dog; cancelled by the operator.
+- *Clutter and stops:* the robot sees a 90 degree wedge only; the floor may leak into the height band when the torso pitches; the SLAM cloud accumulates ghosts. Confidence floors and the height band were changed for this, the effect is not verified.
+- *Sway of the chest-mounted Odin while walking* (operator: the robot "stops consistently"). Not measured. What is already compensated: roll and pitch (the `level_frame` node builds `odin1_level` from the Odin's own odometry orientation, and the scan is cut in that frame at the cloud's stamp). What is not: (1) the 0.1 s transform tolerance between the cloud stamp and the odometry; (2) `base_link` hangs off the chest sensor, so torso yaw and lateral swing at gait frequency enter NeuPAN's pose and heading (a pelvis pose from the waist joint angles, or a filter on the planner's pose, would remove it); (3) the sliding map accumulates scans for 8 s, so a small per-scan error smears walls into obstacles; (4) SLAM quality under vibration (possibly the pose jump above). Next step: record odometry, the tilt topic, TF, the raw and levelled scans, `/sliding_map`, `/cmd_vel` and the NeuPAN and bridge status during a walk, then pick the fix from the data.
+- *Spoken cues:* not confirmed audibly.
+- *Speed:* the 0.6 m/s cap needs the relay cap 0.8 (supervisor restart); live since the restart after 12.9. The default walking speed (NeuPAN `ref_speed`, follow near speed) is 0.5 m/s.
+- Still never exercised: backward and sideways walking, the planner timeout, missions much longer than 5 m, the remote e-stop under `zmq_manager` (the Unitree remote does not work in this setup; e-stops: page STOP, the `o` key, `EMERGENCY_STOP.sh`, the hardware e-stop).
 
