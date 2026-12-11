@@ -22,6 +22,9 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Semantic map: a detection has to repeat 8 times before the object counts as tracked, and it is forgotten 60 s after
 # it was last seen (the tracker's defaults, 3 and 900 s, suit the Go2).
 TRACK_MIN_HITS=8 TRACK_TTL_S=60
+# Follow (the supervisor's nav follow): tracks are published 5 times a second, and a moving goal is replanned every 0.25 s
+# in the mission manager's dynamic mode (Go2: 2 Hz tracks, 0.5 s).
+TRACK_RATE_HZ=5.0 DYNAMIC_REPLAN_SEC=0.25
 LOG_DIR="${ONS2_LOG_DIR:-/tmp/ons2_g1}"
 MOCK=0 MAP_NAME="empty" TILT=0 RB_PORT=9090 PERCEPTION=0 FLORENCE=true FOXGLOVE=0
 for a in "$@"; do
@@ -109,7 +112,7 @@ wait_for "ros2 node list" '^/g1_sonic_nav_bridge$' 30 "g1_sonic_nav_bridge (disa
 if [[ "${LP}" = "neupan" ]]; then wait_for "ros2 action list" '^/neupan/nav_path$' 240 "NeuPAN action server"; fi
 # shellcheck disable=SC2086
 start mission ros2 launch mission_manager mission_manager.launch.py "navigation_mode:=${NAV_MODE}" \
-  "periodic_replan_sec:=${REPLAN}" "local_planner:=${LP}" "local_planner_mode:=${LP_MODE}" ${MISSION_ARGS}
+  "periodic_replan_sec:=${REPLAN}" "local_planner:=${LP}" "local_planner_mode:=${LP_MODE}" enable_dynamic_mode:=true "dynamic_replan_cooldown_sec:=${DYNAMIC_REPLAN_SEC}" ${MISSION_ARGS}
 start atomic ros2 launch atomic_move atomic_move.launch.py
 start pose python3 "${REPO_ROOT}/ros2_ws/scripts/robot_pose_publisher.py"
 start health python3 "${REPO_ROOT}/ros2_ws/scripts/node_health_monitor.py"
@@ -120,7 +123,7 @@ if [[ "${PERCEPTION}" -eq 1 ]]; then
   FRAME_SERVER=false; [[ "${FLORENCE}" = true && -d /opt/odin-perception ]] && FRAME_SERVER=true
   start perception ros2 launch go2_agx_ros2 go2_agx_perception.launch.py rgb_topic:=/odin1/image/undistorted \
     depth_topic:=/odin1/depth_img_competetion camera_frame:=camera_0 "calib_file:=${CALIB}" cmd_bridge:=false cloud:=false lidar_depth:=true \
-    "florence:=${FLORENCE}" tracks:=true "track_min_hits:=${TRACK_MIN_HITS}" "track_ttl_s:=${TRACK_TTL_S}" "frame_server:=${FRAME_SERVER}" odin_perception_dir:=/opt/odin-perception "log_dir:=${LOG_DIR}"
+    "florence:=${FLORENCE}" tracks:=true "track_min_hits:=${TRACK_MIN_HITS}" "track_ttl_s:=${TRACK_TTL_S}" "track_rate_hz:=${TRACK_RATE_HZ}" "frame_server:=${FRAME_SERVER}" odin_perception_dir:=/opt/odin-perception "log_dir:=${LOG_DIR}"
 fi
 if [[ "${FOXGLOVE}" -eq 1 ]]; then
   start foxglove ros2 run foxglove_bridge foxglove_bridge --ros-args -p address:=127.0.0.1 -p port:=8765 -p send_buffer_limit:=200000000

@@ -4,12 +4,12 @@ g1_sonic_nav_bridge:
   ros__parameters:
     cmd_vel_topic: /cmd_vel
     odom_topic: /odin1/odometry
-    rate_hz: 10.0            # SONIC's planner thread runs at 10 Hz
+    rate_hz: 20.0            # SONIC's planner thread runs at 10 Hz; 20 Hz halves the age of the newest command
     enable_output: false     # true = frames are really sent; false = counted only
     sink: none               # none | zmq_push (demo: into the motion server) | zmq_pub (sim)
     endpoint: tcp://127.0.0.1:5560
     speed_floor: 0.20        # SLOW_WALK minimum (docs: 0.2-0.8 m/s)
     speed_cap: 0.40
     lateral_cap: 0.30
-    yaw_rate_cap: 0.80
+    yaw_rate_cap: 0.35
     stale_timeout: 0.25

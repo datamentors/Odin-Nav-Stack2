@@ -180,10 +180,7 @@ std::optional<PlannerCommand> NavCore::Tick(double now)
     c.movement[1] = static_cast<float>(std::sin(last_dir_));
     c.speed = static_cast<float>(cur_speed_);
   } else {
-    cur_speed_ = 0.0;
-    if (fresh && p_.turn_in_place && wz != 0.0) {
-      c.mode = static_cast<int32_t>(p_.turn_mode);  // zero movement: turn toward `facing`
-    }
+    cur_speed_ = 0.0;   // IDLE (IdleLocked): any yaw command already moved the facing target above
   }
 
   // --- hold outputs that moved less than the hysteresis (SONIC replans on every change)

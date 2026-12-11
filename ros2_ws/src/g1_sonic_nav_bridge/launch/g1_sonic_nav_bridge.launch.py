@@ -15,14 +15,14 @@ from launch_ros.actions import Node
 ARGS = [
     ("cmd_vel_topic", "/cmd_vel", "velocity command topic (body frame)"),
     ("odom_topic", "/odin1/odometry", "odometry topic; its yaw is the measured heading"),
-    ("rate_hz", "10.0", "output rate (SONIC planner thread: 10 Hz)"),
+    ("rate_hz", "20.0", "output rate (SONIC's planner thread runs at 10 Hz, so 20 Hz halves the age of the newest command)"),
     ("enable_output", "false", "true = really send frames to the sink"),
     ("sink", "none", "none | zmq_push | zmq_pub"),
     ("endpoint", "tcp://127.0.0.1:5560", "zmq_push: connect target; zmq_pub: bind address"),
     ("speed_floor", "0.20", "m/s, SLOW_WALK minimum"),
     ("speed_cap", "0.40", "m/s, speed cap"),
     ("lateral_cap", "0.30", "m/s, cap on |vy|"),
-    ("yaw_rate_cap", "0.80", "rad/s, cap on |wz|"),
+    ("yaw_rate_cap", "0.35", "rad/s, cap on |wz|"),
     ("stale_timeout", "0.25", "s without cmd_vel -> IDLE"),
 ]
 TYPES = {"rate_hz": float, "enable_output": bool, "speed_floor": float, "speed_cap": float,

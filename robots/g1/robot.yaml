@@ -42,7 +42,7 @@ bridge:
   common:
     cmd_vel_topic: /cmd_vel
     max_linear_vel: 0.40
-    max_angular_vel: 0.80
+    max_angular_vel: 0.35
     cmd_vel_timeout: 0.25
   ros2:
     package: g1_sonic_nav_bridge
@@ -56,6 +56,9 @@ navigation:
   line_of_sight_safe_distance: 0.35
   smoothing_iterations: 20
   smoothing_max_deviation_m: 0.20
+  # Clearance a start, goal or path cell needs from the nearest blocked cell (default 0.10). At 0.10 the planner refused
+  # (START_OCCUPIED / GOAL_OCCUPIED) whenever the robot stood next to furniture.   [tune]
+  path_min_clear_m: 0.05
   # Height band relative to the sensor, in the gravity-aligned yaw-only level frame (odin1_level): every point inside it
   # blocks (the band is collapsed to one 2-D ray). Set 2026-12-10 to -0.90 / +0.15 m. Measured on the crane: the floor is
   # about -1.04 m (1 m range) to -1.16 m (5 m) below the sensor, so the lower edge is 14-26 cm above the floor; re-check

@@ -187,11 +187,11 @@ TEST(NavCore, TurnInPlaceMovesTheFacingTargetAndKeepsItUnit)
   r.core.Arm(r.t);
   PlannerCommand c;
   for (int i = 0; i < 5; ++i) {c = r.Step(0.0, 0.0, 0.5);}
-  EXPECT_EQ(c.mode, M(Mode::kSlowWalk));       // turn_mode
+  EXPECT_EQ(c.mode, M(Mode::kIdle));           // turning in place: IDLE with a moving facing target, never SLOW_WALK
   EXPECT_EQ(c.movement[0], 0.f);
   EXPECT_EQ(c.movement[1], 0.f);
   EXPECT_NEAR(std::hypot(c.facing[0], c.facing[1]), 1.0, 1e-6);
-  EXPECT_NEAR(Facing(c), 0.5 * 0.5, 0.06);     // ~0.25 rad after 0.5 s (hysteresis steps)
+  EXPECT_NEAR(Facing(c), NavParams().yaw_rate_cap * 0.5, 0.06);   // 0.5 rad/s asked, capped: ~0.175 rad after 0.5 s
 }
 
 TEST(NavCore, FacingTargetCannotRunAwayFromTheMeasuredHeading)
@@ -204,16 +204,23 @@ TEST(NavCore, FacingTargetCannotRunAwayFromTheMeasuredHeading)
     r.Heading(0.0);                 // fresh odometry every tick: the robot never actually turns
     c = r.Step(0.0, 0.0, 0.8);
   }
-  EXPECT_LE(std::fabs(Facing(c)), 0.70 + 0.06);                // yaw_lead_max
+  EXPECT_LE(std::fabs(Facing(c)), NavParams().yaw_lead_max + 0.06);
 }
 
-TEST(NavCore, NoTurnInPlaceWhenDisabled)
+TEST(NavCore, TheYawRateCapLimitsHowFastTheFacingTargetMoves)
 {
-  NavParams p;
-  p.turn_in_place = false;
-  Rig r(p);
-  r.core.Arm(0.0);
-  EXPECT_EQ(r.Step(0.0, 0.0, 0.5).mode, M(Mode::kIdle));
+  Rig r;
+  r.Heading(0.0);
+  r.core.Arm(r.t);
+  PlannerCommand c;
+  double body = 0.0;
+  for (int i = 0; i < 10; ++i) {
+    r.Heading(body);
+    c = r.Step(0.0, 0.0, 3.0);      // an absurd yaw command; the body follows the target at once
+    body = Facing(c);
+  }
+  EXPECT_LE(std::fabs(Facing(c)), NavParams().yaw_rate_cap * 1.0 + 0.06);   // <= cap x 1 s
+  EXPECT_GT(std::fabs(Facing(c)), 0.5 * NavParams().yaw_rate_cap);          // and it does turn
 }
 
 TEST(NavCore, SmallJitterDoesNotChangeTheOutput)

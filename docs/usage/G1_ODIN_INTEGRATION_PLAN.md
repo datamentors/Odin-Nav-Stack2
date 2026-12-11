@@ -411,3 +411,18 @@ The robot (now `unitree@192.168.10.222` after a reboot with a new battery) hung 
 - Goals: 1 m forward failed twice (relay dropped 151 turn-in-place frames, NeuPAN "feedback frozen" after 15 s; once `START_OCCUPIED` from the planner at that spot); 2 m forward walked about 2.2 m and stopped 0.3 m short in ALIGNING; `find` of "humanoid robot with arms raised" (Florence, 3.1 m ahead) then a goto 1 m short of it walked about 2 m and stopped 0.5 m short in ALIGNING. Dropped frames over the run: 350, always "SLOW_WALK needs a unit movement vector".
 - Open, same cause: turn-in-place (start or final heading alignment) is dropped by the relay. Next: verify SONIC's in-place turn on the gantry with the user's approval, or set the goal yaw to the arrival heading so ALIGNING has nothing to turn.
 - The Unitree remote (Select+A e-stop, stick takeover) was prototyped on a SONIC branch and parked; see `G1_SONIC_REMOTE_PROPOSAL.md`.
+
+### 12.8 Fixes after the fourth run (walking, no crane) - code only, not yet run on the robot
+
+The fourth run walked stably without the crane. Report: goals worked only in clear space, turning in place failed, the heading weaved, follow was missing. Changes (Odin-Nav-Stack2 unless noted):
+
+| Finding | Change |
+|---|---|
+| `START_OCCUPIED` near furniture | `robots/g1/robot.yaml navigation.path_min_clear_m: 0.05` (default 0.10), carried through `robot_profile.py` into the planner's parameters |
+| Turn in place dropped by the relay | SONIC turns in place when the movement is ~0 and the **facing** moves (`planner_onnx.md`; keyboard Q/E and the gamepad do this with mode IDLE). The bridge now sends IDLE + a moving facing target; the `turn_in_place` switch and SLOW_WALK-with-zero-vector are gone; the relay still refuses a SLOW_WALK without a direction (message updated) |
+| Yaw weave (limit cycle between NeuPAN's wz 0.8 and SONIC's slow turn) | `bridge.common.max_angular_vel` and `yaw_rate_cap` 0.35 rad/s, `neupan/planner.yaml max_speed [0.40, 0.35]`, `turn_deadband` 0.08, `yaw_lead_max` 0.25 rad: the robot keeps facing the objects in front of it |
+| Latency | bridge `rate_hz` 20 (SONIC applies the newest of 10 Hz planner frames); tracker `rate_hz` 5; `dynamic_replan_cooldown_sec` 0.25 |
+| Follow | `ons2_g1_stack.sh` starts mission_manager with `enable_dynamic_mode:=true`; dm-voice_robot_demo `g1_follow.py` drives `/waypoint_manager/set_dynamic_mode` and `/waypoint_manager/dynamic_goal` from a track id (see `G1_NAV_WEB.md`) |
+| Deploy | `install_g1.sh --voice`, `scripts/g1/deploy_voice.sh`, `deploy.sh` ships `g1_follow.py` and `g1_cues.py` (dm-voice_robot_demo) |
+
+Bridge unit tests (docker `g1-bridge-dev:humble`): 22 NavCore + 5 bridge tests pass, including the IDLE turn and the yaw-cap rate limit. First thing to verify on the robot, with the operator's approval at each step: a 90 degree turn in place on the ground (does SONIC turn at ~0.35 rad/s with IDLE + facing?), then a 2 m goal (heading weave gone?), then follow at walking pace.
