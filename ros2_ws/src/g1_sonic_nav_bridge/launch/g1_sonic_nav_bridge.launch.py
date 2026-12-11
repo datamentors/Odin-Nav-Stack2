@@ -20,7 +20,7 @@ ARGS = [
     ("sink", "none", "none | zmq_push | zmq_pub"),
     ("endpoint", "tcp://127.0.0.1:5560", "zmq_push: connect target; zmq_pub: bind address"),
     ("speed_floor", "0.20", "m/s, SLOW_WALK minimum"),
-    ("speed_cap", "0.40", "m/s, speed cap"),
+    ("speed_cap", "0.60", "m/s, speed cap"),
     ("lateral_cap", "0.30", "m/s, cap on |vy|"),
     ("yaw_rate_cap", "0.35", "rad/s, cap on |wz|"),
     ("stale_timeout", "0.25", "s without cmd_vel -> IDLE"),

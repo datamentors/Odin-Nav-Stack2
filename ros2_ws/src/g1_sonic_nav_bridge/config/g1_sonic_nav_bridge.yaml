@@ -9,7 +9,7 @@ g1_sonic_nav_bridge:
     sink: none               # none | zmq_push (demo: into the motion server) | zmq_pub (sim)
     endpoint: tcp://127.0.0.1:5560
     speed_floor: 0.20        # SLOW_WALK minimum (docs: 0.2-0.8 m/s)
-    speed_cap: 0.40
+    speed_cap: 0.60
     lateral_cap: 0.30
     yaw_rate_cap: 0.35
     stale_timeout: 0.25

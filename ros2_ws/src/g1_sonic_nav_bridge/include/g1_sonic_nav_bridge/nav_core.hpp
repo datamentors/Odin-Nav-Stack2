@@ -31,7 +31,7 @@ namespace g1_sonic_nav
 struct NavParams
 {
   double speed_floor = 0.20;       // m/s: SLOW_WALK's documented minimum
-  double speed_cap = 0.40;         // m/s: cap on the commanded speed
+  double speed_cap = 0.60;         // m/s: cap on the commanded speed
   double lateral_cap = 0.30;       // m/s: cap on |vy| before combining with vx
   double yaw_rate_cap = 0.35;      // rad/s: cap on |wz| used to move the heading target (SONIC turns slowly: with 0.8 the
                                    // target ran ahead of the body and the heading weaved by +-0.8 rad)
