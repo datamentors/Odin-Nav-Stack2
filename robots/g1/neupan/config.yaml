@@ -44,11 +44,17 @@ odom_feedback:
   linear_is_body_frame: false
 
 
+# G1 (11 Dec): ENABLED, ported from the Go2 (go2_agx, where goto and follow weaved with the angular speed swinging
+# between its limits because each plan started from where the robot was a command ago). The G1's command-to-motion
+# delay is longer than the Go2's 0.10 s: /cmd_vel -> bridge (20 Hz) -> ZMQ -> motion server -> SONIC planner frames at
+# 10 Hz -> gait. 0.20 s fixed lag is the first estimate [tune from the weave in the NeuPAN log], plus the measured
+# solve time, at most max_tau_sec. The velocity rolled forward is the Odin odometry twist (what the robot really does,
+# not what was asked); NeuPAN falls back to the last command when the odometry is older than stale_threshold_sec.
 smith_predictor:
-  enable: false
-  fixed_lag_sec: 0.10
+  enable: true
+  fixed_lag_sec: 0.20
   use_solve_time: true
-  max_tau_sec: 0.25
+  max_tau_sec: 0.35
   velocity_source: "odom"
 
 
@@ -164,9 +170,20 @@ stuck_escape:
   path_block_frames: 5
   path_block_clear_frames: 10
 
-# Dynamic follow target obstacle masking (disabled by default)
+# Dynamic follow target obstacle masking. G1: ENABLED for follow (g1_follow.py publishes the person's circle in the map
+# frame while the person is in sight and valid=false otherwise; nothing else publishes it, so goto is unaffected).
 follow_target:
-  enable: false
+  enable: true
   topic: "/waypoint_manager/follow_target"
   stale_sec: 2.0
   suspend_escape: true
+
+# Follow reference speed (upstream: absent = disabled). G1: ENABLED. While following, g1_follow.py publishes the speed it
+# wants here (std_msgs/Float32, m/s) with every goal: faster when the person is far, slower when they are to a side so
+# NeuPAN turns toward them on a tighter arc (the G1 turns at most 0.35 rad/s). Clamped to [min, planner.yaml max_speed]
+# and ignored stale_sec after the last message: go-to and missions keep planner.yaml ref_speed.
+follow_speed:
+  enable: true
+  topic: "/neupan/follow_ref_speed"
+  stale_sec: 1.5
+  min: 0.2

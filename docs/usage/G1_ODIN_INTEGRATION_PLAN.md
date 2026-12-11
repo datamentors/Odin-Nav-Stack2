@@ -426,3 +426,11 @@ The fourth run walked stably without the crane. Report: goals worked only in cle
 | Deploy | `install_g1.sh --voice`, `scripts/g1/deploy_voice.sh`, `deploy.sh` ships `g1_follow.py` and `g1_cues.py` (dm-voice_robot_demo) |
 
 Bridge unit tests (docker `g1-bridge-dev:humble`): 22 NavCore + 5 bridge tests pass, including the IDLE turn and the yaw-cap rate limit. First thing to verify on the robot, with the operator's approval at each step: a 90 degree turn in place on the ground (does SONIC turn at ~0.35 rad/s with IDLE + facing?), then a 2 m goal (heading weave gone?), then follow at walking pace.
+
+### 12.9 Faster planning and follow: the Go2 improvements ported (2026-12-11, branch `feat/g1-faster-nav`)
+
+Applied on top of 12.8 and the speed/clutter tuning: NeuPAN latency predictor on (0.20 s lag, odometry velocity), a follow
+reference speed (0.40 to 0.60 m/s by distance, down to 0.20 with the person off to a side), the reacquire reach that grows
+with the time unseen, and the follow-target mask. Details, what was left out and why: `G1_FOLLOW_GO2_PORT.md`. To judge on
+the robot: weave on a 2 m goal, follow with the person stepping aside.
+
