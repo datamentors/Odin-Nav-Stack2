@@ -138,6 +138,12 @@ What is in `go2_agx/ros2/test/`:
 | Test | Result |
 |---|---|
 | Unit tests (pytest) | 40 passed (31, plus 9 for the safety gate) |
+
+**Follow, 11 Dec 2026.** The ROS 2 bridge now has the ROS 1 follow of 3 Dec (distances, follow-target mask, search
+when lost, takeover check) and of 11 Dec (5 Hz tracking, turn lead, reference speed by distance and bearing; see
+`go2_agx/README.md`). `test/test_follow.py` (11 tests, no ROS needed: `python3 -m pytest test/`) checks the pure
+parts in `logic/follow.py`, that the copies in the ROS 1 bridge give the same numbers, and runs the ROS 1 follow loop
+against stubbed ROS. The container test above was **not** re-run after this change.
 | Perception end to end (`check_rosbridge.py`) | 27/27 |
 | Leg bridge unit tests (gtest, fake SDK) | 13/13 |
 | Legs and gates end to end (`check_legs_gate.py`) | 34/34 (19 on the leg bridge, 5 on launch_gate) |

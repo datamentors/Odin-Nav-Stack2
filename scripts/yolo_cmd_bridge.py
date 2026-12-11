@@ -28,7 +28,8 @@
 import json, math, os, re, subprocess, threading, time
 import logging, logging.handlers
 import rospy, tf2_ros
-from std_msgs.msg import String, Empty
+from collections import deque
+from std_msgs.msg import String, Empty, Float32
 from std_srvs.srv import SetBool, Trigger
 from geometry_msgs.msg import PoseStamped, Twist
 from vision_msgs.msg import Detection3DArray
@@ -48,7 +49,16 @@ STANDOFF_GO = _env_f("STANDOFF_GO", 0.8)            # go N / go F1 to an object:
 # 3 Dec (demo feedback): "go to a person" ended < 1 m from them, too close for a person and for the camera to keep
 # them in view. A person gets a wider standoff than a chair.
 STANDOFF_GO_PERSON = _env_f("STANDOFF_GO_PERSON", 1.5)
-FOLLOW_HZ, LOST_SEC, ASSOC_M = 2.0, 4.0, 1.5
+LOST_SEC, ASSOC_M = 4.0, 1.5
+# v5 (11 Dec, Porto Bay demo: "follow is slow, a person who steps to the side leaves the picture"). The loop ran at
+# 2 Hz and the mission manager replans a follow goal at most every 0.5 s, so a goal could be built from a position up
+# to ~1 s old. The person is now tracked at FOLLOW_HZ (5): the detector gives ~10 Hz on the GPU path, ~4 Hz on the
+# PyTorch fallback (go2_agx/README.md); the black box logs the measured rate (det=... Hz). Goals still reach NeuPAN
+# at the mission manager's pace (dynamic_replan_cooldown_sec, GO2 start script: DYNAMIC_REPLAN_COOLDOWN_SEC), but
+# each one is now at most 1/FOLLOW_HZ old.
+FOLLOW_HZ = max(1.0, min(10.0, _env_f("FOLLOW_HZ", 5.0)))
+FOLLOW_REPORT_SEC = 0.4     # console and black box: one FOLLOW line per this long, or at once when the decision changes
+FOLLOW_MANUAL_PERIOD = 0.5  # the manual-takeover thresholds below are per this long, whatever FOLLOW_HZ is
 FOLLOW_FRESH_SEC = 0.8      # a detection older than this is NOT "seeing" the person
 FOLLOW_JUMP_M = 0.8         # once locked, an estimate farther than this from the person is another object
 FOLLOW_EMA = 0.6            # smoothing of the person position (weight of the new measurement)
@@ -65,6 +75,23 @@ FOLLOW_STOP_M = _env_f("FOLLOW_STOP_M", 1.4)      # person closer than this -> S
 FOLLOW_TURN_DEG = _env_f("FOLLOW_TURN_DEG", 15.0)  # robot standing and person more than this to a side -> turn to face
 FOLLOW_TURN_PAUSE = _env_f("FOLLOW_TURN_PAUSE", 0.6)   # wait this long after a turn before the next one
 FOLLOW_MAX_BEARING = _env_f("FOLLOW_MAX_BEARING", 50.0)  # walking and person more than this to a side -> stop, then turn
+# v5: THEIR /atomic_move/turn stops once it is within its tolerance of the request (20 deg, mission_manager.launch):
+# asked for 16 deg it did not move at all, asked for 40 it stopped ~20 short, so after "turning to face" the person
+# was still well off-centre. The request is now the bearing plus this much on the same side.
+FOLLOW_TURN_LEAD_DEG = _env_f("FOLLOW_TURN_LEAD_DEG", 12.0)
+# v5: speed while following, sent to NeuPAN as its reference speed (/neupan/follow_ref_speed; NeuPAN clamps it to
+# planner.yaml max_speed and goes back to its own ref_speed 1.5 s after the last message). Distance: NEAR up to
+# FAR_START m from the person, rising to FAR at FAR_FULL m. Heading: more than FACE_DEG to a side -> slower (down to
+# MIN_SPEED at FOLLOW_MAX_BEARING), so NeuPAN turns toward the person on a tighter arc instead of walking past.
+# With the shipped planner.yaml (max_speed 0.4 m/s) FAR is clamped to 0.4: raising it is an operator decision
+# (go2_agx/README.md).
+FOLLOW_SPEED_TOPIC = "/neupan/follow_ref_speed"
+FOLLOW_NEAR_SPEED = _env_f("FOLLOW_NEAR_SPEED", 0.4)
+FOLLOW_FAR_SPEED = _env_f("FOLLOW_FAR_SPEED", 0.55)
+FOLLOW_FAR_START_M = _env_f("FOLLOW_FAR_START_M", 2.5)
+FOLLOW_FAR_FULL_M = _env_f("FOLLOW_FAR_FULL_M", 3.5)
+FOLLOW_FACE_DEG = _env_f("FOLLOW_FACE_DEG", 10.0)
+FOLLOW_MIN_SPEED = _env_f("FOLLOW_MIN_SPEED", 0.2)
 FOLLOW_REACQ_SPEED = 0.8    # m/s: once unseen, accept the person this much farther per second (they kept walking)
 FOLLOW_REACQ_MAX_M = 2.5
 # v4: NeuPAN's follow-target mask (upstream ONS2, robots/go2_agx/neupan/config.yaml follow_target): while this circle
@@ -89,6 +116,59 @@ ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 NOISE = ("Ultralytics Settings", "yolo settings", "docs.ultralytics.com")
 
 names, last3d = {}, {"msg": None, "t": 0.0}   # t = arrival time (local clock)
+
+
+# -- pure parts of follow (the same functions are in ros2_ws/src/go2_agx_ros2/go2_agx_ros2/logic/follow.py) ----------
+def turn_request_deg(bearing, lead_deg, limit_deg=90.0):
+    """What to ask /atomic_move/turn for so the robot ends FACING a person `bearing` degrees to the side."""
+    if abs(bearing) < 1e-6:
+        return 0.0
+    want = abs(bearing) + max(0.0, lead_deg)
+    return math.copysign(min(limit_deg, want), bearing)
+
+
+def follow_speed(gap_m, bearing_deg, near, far, far_start_m, far_full_m, face_deg, max_bearing_deg, min_speed):
+    """Reference speed (m/s) asked of NeuPAN while following: faster when the person is far, slower when they are
+    to a side (tighter turn toward them). NeuPAN clamps it to its own max_speed."""
+    far = max(near, far)
+    if far_full_m <= far_start_m:
+        v = far if gap_m >= far_start_m else near
+    else:
+        k = min(1.0, max(0.0, (gap_m - far_start_m) / (far_full_m - far_start_m)))
+        v = near + k * (far - near)
+    b = abs(bearing_deg)
+    if b > face_deg and max_bearing_deg > face_deg:
+        k = min(1.0, (b - face_deg) / (max_bearing_deg - face_deg))
+        v = v - k * (v - min(min_speed, v))
+    return max(0.0, v)
+
+
+def reacquire_reach(locked, unseen_s, jump_m, assoc_m, speed_mps, max_m):
+    """How far from the last position a detection may be and still be the followed person."""
+    reach = jump_m if locked else assoc_m
+    if unseen_s > 0.5:
+        reach = min(max_m, max(reach, reach + speed_mps * unseen_s))
+    return reach
+
+
+class RateMeter:
+    """Arrival rate of a topic over the last `window_s` seconds (Hz), from the local clock."""
+
+    def __init__(self, window_s=3.0):
+        self.window_s = window_s
+        self._t = deque(maxlen=200)
+
+    def tick(self, now):
+        self._t.append(now)
+
+    def hz(self, now):
+        ts = [t for t in self._t if now - t <= self.window_s]
+        if len(ts) < 2 or ts[-1] <= ts[0]:
+            return 0.0
+        return (len(ts) - 1) / (ts[-1] - ts[0])
+
+
+det_rate = RateMeter()
 numbered = []                          # last "list": [{n, cls, conf, mx, my, dist, side}]
 follow = {"on": False, "cls": None, "x": 0.0, "y": 0.0, "seen": 0.0, "searching": False, "moving": False,
           "locked": False, "turning": False, "turned_at": 0.0, "prev": None, "cmd_at": 0.0, "gen": 0,
@@ -288,8 +368,13 @@ def main():
     goal_pub = rospy.Publisher("/move_base_simple/goal", PoseStamped, queue_size=1)
     dyn_pub = rospy.Publisher("/waypoint_manager/dynamic_goal", PoseStamped, queue_size=1)
     rospy.Subscriber("/yolo_class_names", String, lambda m: names.update(json.loads(m.data)))
-    rospy.Subscriber("/yolo_detections_3d", Detection3DArray, lambda m: last3d.update(msg=m, t=time.time()),
-                     queue_size=1)
+    def on_detections(m):
+        now = time.time()
+        det_rate.tick(now)
+        last3d.update(msg=m, t=now)
+
+    rospy.Subscriber("/yolo_detections_3d", Detection3DArray, on_detections, queue_size=1)
+    speed_pub = rospy.Publisher(FOLLOW_SPEED_TOPIC, Float32, queue_size=1)
     stop_pub = rospy.Publisher("/neupan/stop", Empty, queue_size=1)
     try:
         from nav_interfaces.msg import FollowTarget
@@ -525,7 +610,15 @@ def main():
                 break
             try:
                 rx, ry, ryaw = robot_pose(tfb)
-                prev, follow["prev"] = follow["prev"], (rx, ry, ryaw)
+                now = time.time()
+                prev = follow["prev"]
+                if prev is None:
+                    follow["prev"] = (rx, ry, ryaw, now)
+                    prev = None
+                elif now - prev[3] >= FOLLOW_MANUAL_PERIOD:
+                    follow["prev"] = (rx, ry, ryaw, now)
+                else:
+                    prev = None           # v5: the loop is faster than the takeover check; its thresholds are per 0.5 s
                 if prev is not None:
                     ddx, ddy = rx - prev[0], ry - prev[1]
                     fwd = ddx * math.cos(prev[2]) + ddy * math.sin(prev[2])
@@ -551,8 +644,8 @@ def main():
                 jump = math.hypot(best["mx"] - follow["x"], best["my"] - follow["y"]) if best else 99.0
                 # v4: a person who stepped out of the picture kept walking: the longer unseen, the farther they may be
                 unseen = max(0.0, time.time() - follow["seen"] - period)
-                reach = FOLLOW_JUMP_M if follow["locked"] else ASSOC_M
-                reach = min(FOLLOW_REACQ_MAX_M, max(reach, reach + FOLLOW_REACQ_SPEED * unseen)) if unseen > 0.5 else reach
+                reach = reacquire_reach(follow["locked"], unseen, FOLLOW_JUMP_M, ASSOC_M, FOLLOW_REACQ_SPEED,
+                                        FOLLOW_REACQ_MAX_M)
                 if best and jump < reach:
                     if follow["searching"]:
                         blackbox("FOLLOW REACQUIRED %s after %.1f s, %.2f m from the last position"
@@ -562,6 +655,9 @@ def main():
                             set_dynamic(False); set_dynamic(True)
                             follow["search_on"] = False
                     a = FOLLOW_EMA if (follow["locked"] and unseen <= 0.5) else 1.0
+                    if last3d.get("t") == follow.get("frame_t"):
+                        a = 0.0           # v5: the same camera frame as the last tick: nothing new to blend in
+                    follow["frame_t"] = last3d.get("t")
                     follow.update(x=(1 - a) * follow["x"] + a * best["mx"], y=(1 - a) * follow["y"] + a * best["my"],
                                   seen=time.time(), searching=False, locked=True)
                     px, py = follow["x"], follow["y"]
@@ -581,21 +677,29 @@ def main():
                         hold("person to the side (%.0f deg)" % bearing); what = "to the side, stopped"
                     elif not follow["moving"] and abs(bearing) > FOLLOW_TURN_DEG:
                         if time.time() - follow["turned_at"] > FOLLOW_TURN_PAUSE:
-                            turn_async(max(-90.0, min(90.0, bearing))); what = "turning to face it"
+                            turn_async(turn_request_deg(bearing, FOLLOW_TURN_LEAD_DEG)); what = "turning to face it"
                         else:
                             what = "to the side, waiting"
                     elif ahead >= (FOLLOW_KEEP_AHEAD if follow["moving"] else FOLLOW_START_AHEAD):
-                        dyn_pub.publish(g); follow["moving"] = True; follow["cmd_at"] = time.time(); what = "walking"
+                        v_ref = follow_speed(L, bearing, FOLLOW_NEAR_SPEED, FOLLOW_FAR_SPEED, FOLLOW_FAR_START_M,
+                                             FOLLOW_FAR_FULL_M, FOLLOW_FACE_DEG, FOLLOW_MAX_BEARING, FOLLOW_MIN_SPEED)
+                        speed_pub.publish(Float32(data=v_ref))     # before the goal: NeuPAN plans it at this speed
+                        dyn_pub.publish(g); follow["moving"] = True; follow["cmd_at"] = time.time()
+                        what = "walking"      # (the console text is parsed by the voice-demo supervisor: keep it)
                     elif ahead < 0.0:
                         hold("goal behind the robot (%.2f m)" % ahead); what = "waiting"
                     else:
                         if follow["moving"]:
                             follow["cmd_at"] = time.time()                     # NeuPAN is still braking
                         follow["moving"] = False; what = "close enough, waiting"   # NeuPAN stops by itself near it
-                    blackbox("FOLLOW %s person=(%.2f, %.2f) L=%.2f bearing=%.0f robot=(%.2f, %.2f, %.0f deg) "
-                             "goal=(%.2f, %.2f) ahead=%.2f -> %s"
-                             % (follow["cls"], px, py, L, bearing, rx, ry, math.degrees(ryaw), gx, gy, ahead, what))
-                    say("> follow %s: %.1f m, %+.0f deg - %s" % (follow["cls"], L, bearing, what))
+                    if what != follow.get("said") or time.time() - follow.get("said_at", 0.0) >= FOLLOW_REPORT_SEC:
+                        follow["said"], follow["said_at"] = what, time.time()
+                        blackbox("FOLLOW %s person=(%.2f, %.2f) L=%.2f bearing=%.0f robot=(%.2f, %.2f, %.0f deg) "
+                                 "goal=(%.2f, %.2f) ahead=%.2f det=%.1fHz%s -> %s"
+                                 % (follow["cls"], px, py, L, bearing, rx, ry, math.degrees(ryaw), gx, gy, ahead,
+                                    det_rate.hz(time.time()),
+                                    " v_ref=%.2f" % v_ref if what == "walking" else "", what))
+                        say("> follow %s: %.1f m, %+.0f deg - %s" % (follow["cls"], L, bearing, what))
                 else:
                     # not seen in a FRESH frame: stop at once instead of walking on to an old goal
                     if time.time() - follow["seen"] > 1.0:
@@ -753,8 +857,11 @@ def main():
                     follow.update(on=True, cls=o["cls"], x=o["mx"], y=o["my"], seen=time.time(), searching=False,
                                   moving=False, locked=False, turning=False, turned_at=0.0, prev=None,
                                   cmd_at=time.time(), bearing=0.0, search_on=False, odd=0)
-                    blackbox("FOLLOW START %s #%d at map (%.2f, %.2f), %.2f m %s; robot=(%.2f, %.2f)"
-                             % (o["cls"], n, o["mx"], o["my"], o["dist"], o["side"], rx, ry))
+                    follow.update(frame_t=None, said=None, said_at=0.0)
+                    blackbox("FOLLOW START %s #%d at map (%.2f, %.2f), %.2f m %s; robot=(%.2f, %.2f); loop %.0f Hz, "
+                             "detections %.1f Hz"
+                             % (o["cls"], n, o["mx"], o["my"], o["dist"], o["side"], rx, ry, FOLLOW_HZ,
+                                det_rate.hz(time.time())))
                     threading.Thread(target=follow_loop, args=(follow["gen"],), daemon=True).start()
                     say("> %s\nFollowing %s #%d (%.1f m, %s): it first turns to face them, walks when they are > ~%.1f m "
                         "away and stops ~%.1f m from them, never backwards. 'stop' to end."
