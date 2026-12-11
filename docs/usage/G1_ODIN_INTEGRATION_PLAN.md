@@ -147,7 +147,7 @@ Prior art: `scripts/eval/groot_16_sonic/run_groot_sonic_bridge.py` (branch `orig
 2. SONIC fork change so one manager takes both the remote and the `planner` topic (restores Start/Select/sticks and remote mapping); needs the owners.
 3. Keep `gamepad_manager` and add a planner subscriber to it (fork change; keeps the remote, no `zmq_manager` migration).
 
-*Prepared, not adopted (2026-12-11):* a variant of option 2 that touches only `zmq_manager.hpp` and the remote feed in `g1_deploy_onnx_ref.cpp` (Select+A = emergency stop; sticks take over from the planner stream while armed, nav resumes after 1 s released and an idle planner frame). It is parked on the local branch `wip/g1-remote-override` of GR00T-WholeBodyControl (built and linked on the robot once; never tried with the remote), because the demo avoids a patched SONIC for now.
+*Prepared, not adopted (2026-12-11):* a variant of option 2 that touches only `zmq_manager.hpp` and the remote feed in `g1_deploy_onnx_ref.cpp` (Select+A = emergency stop; sticks take over from the planner stream while armed, nav resumes after 1 s released and an idle planner frame). See `G1_SONIC_REMOTE_PROPOSAL.md`: parked on the local branch `feat/zmq-manager-remote` of GR00T-WholeBodyControl, because the demo avoids a patched SONIC for now.
 
 ## 4. Materials needed to start
 
