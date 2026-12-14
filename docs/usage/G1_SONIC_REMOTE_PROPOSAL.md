@@ -1,8 +1,9 @@
 # Proposal: Unitree remote under SONIC `zmq_manager` (parked)
 
-**Status: not adopted.** The navigation demo runs the robot's own, unpatched SONIC. The change below is written and
-parked on the local branch `feat/zmq-manager-remote` of GR00T-WholeBodyControl (not pushed); nothing in the demo
-depends on it.
+**Status (2026-12-14): built and unit-tested on the robot, not yet run with the remote in hand.** The patch lives on the local
+branch `feat/zmq-manager-remote` of GR00T-WholeBodyControl (3 commits, not pushed). The robot's demo supervisor can run it
+(`--deploy-dir ~/palermo_dev/sonic/gear_sonic_deploy`, the patched copy; the robot's own SONIC is untouched). Without the
+remote, or with the sticks centred, nothing changes, and the other input types are not touched.
 
 ## Problem
 
@@ -40,16 +41,33 @@ sticks centred nothing changes: every override call returns false.
 
 ## What was checked, and what was not
 
+- 2026-12-14, on the robot (Jetson, `just build` in `~/palermo_dev/sonic`): the refactor builds and `run_tests
+  --gtest_filter='RemoteOverride*'` passes 12/12. The first run failed one case: the deploy builds with `-O3 -ffast-math`, under
+  which `std::isfinite` may be folded to true, so a NaN/Inf stick would have counted as deflected. Fixed with a bit-level check
+  (third commit) and the sticks are clamped to [-1, 1].
+
 - First commit (logic inline in `zmq_manager.hpp`) compiled and linked on the robot (Jetson, `just build`, in a copy
   of the SONIC deploy directory under `~/palermo_dev/sonic`, selected with `SONIC_DIR=... scripts/g1/run_nav_dev.sh`).
-- Never run with the remote in hand: Select+A, stick takeover and the hand-back are untested on the robot.
+- Never run with the remote in hand: Select+A, stick takeover and the hand-back are untested on the robot (test plan below).
 - The existing `run_tests` FK case fails without the reference data on the robot, with or without the change.
 - Only `ZMQManager` and the feed code changed; the other input types are untouched.
 
 ## Before adopting it
 
-1. Build the refactor and run `unit_tests/test_remote_override.cpp`.
+1. ~~Build the refactor and run `unit_tests/test_remote_override.cpp`~~ (done on the robot, 12/12).
 2. On the crane with the remote: Select+A ends the session; sticks walk and turn while armed; release holds the robot
    still; a running goto does not resume while a stick is held and resumes only after 1 s idle.
 3. Confirm the existing flows (clips and Kimodo motions in streamed mode, goto with sticks centred) behave as before.
 4. Open it as a draft PR on `datamentors/GR00T-WholeBodyControl` and tell the SONIC owners (D11 asked for exactly this).
+
+## Test plan with the remote in hand (robot supported or on the crane)
+
+Start the controller for **Navigation + motions** from the app (the supervisor then runs the patched SONIC), take control, arm.
+1. Remote on, sticks centred: arm, goto 1 m, it walks as before (no takeover); disarm.
+2. During a goto, push the left stick: the planner frames are ignored and the robot walks where the stick points (SLOW_WALK);
+   push the right stick: it turns. Release: it stands still for at least 1 s, and does not resume the goto while the planner
+   stream is still walking (Cancel on the page ends it).
+3. Select + A together: the controller reports `EMERGENCY STOP (remote Select+A)` and the session ends (the supervisor sees
+   `controller exited` and disarms navigation).
+4. Remote off (or out of range): nothing changes; a clip in streamed mode still plays; Kimodo motions unaffected.
+Stop at any step with the page STOP, the `o` key, `~/palermo_dev/EMERGENCY_STOP.sh` or the hardware e-stop.
