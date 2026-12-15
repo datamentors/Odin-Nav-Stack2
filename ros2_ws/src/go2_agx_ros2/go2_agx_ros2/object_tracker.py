@@ -88,6 +88,15 @@ class ObjectTracker(Node):
     def _in_range(self, x, z):
         return self.min_range <= (x * x + z * z) ** 0.5 <= self.max_range
 
+    @staticmethod
+    def _who(tag):
+        """The detector's person Re-ID judgement ("<name or empty>|<score>") as (name, score), or None."""
+        name, bar, score = (tag or "").rpartition("|")
+        try:
+            return (name, float(score)) if bar else None
+        except ValueError:
+            return None
+
     def _on_yolo(self, msg):
         frame = msg.header.frame_id or self.camera_frame
         stamp = stamp_sec(msg.header.stamp)
@@ -108,7 +117,7 @@ class ObjectTracker(Node):
             except Exception as e:  # noqa: BLE001
                 self.get_logger().warn("no TF %s <- %s (%s)" % (self.map_frame, frame, e), throttle_duration_sec=10.0)
                 return
-            dets.append((name, mx, my, mz, float(h.score), max(d.bbox.size.x, d.bbox.size.y)))
+            dets.append((name, mx, my, mz, float(h.score), max(d.bbox.size.x, d.bbox.size.y), self._who(d.id)))
         if dets:
             self.book.update(dets, self.now(), "yolo")
 

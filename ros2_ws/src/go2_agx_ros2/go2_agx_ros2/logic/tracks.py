@@ -9,6 +9,7 @@ are dropped sooner, since where they were says nothing about where they are.
 import math
 
 DYNAMIC = frozenset({"person", "cat", "dog"})
+WHO_TTL_S = 6.0   # a person's appearance match (`who`) is reported for this long after it was last judged
 
 
 def transform_point(t, q, x, y, z):
@@ -22,7 +23,8 @@ def transform_point(t, q, x, y, z):
 
 
 class Track:
-    __slots__ = ("id", "name", "x", "y", "z", "conf", "hits", "first_seen", "last_seen", "sources", "size")
+    __slots__ = ("id", "name", "x", "y", "z", "conf", "hits", "first_seen", "last_seen", "sources", "size",
+                 "who", "who_score", "who_at")
 
     def __init__(self, tid, name, x, y, z, conf, now, source, size=0.3):
         self.id, self.name = tid, name
@@ -31,11 +33,18 @@ class Track:
         self.first_seen = self.last_seen = now
         self.sources = {source}
         self.size = size
+        self.who, self.who_score, self.who_at = "", None, 0.0   # appearance match (person Re-ID), when one is asked for
 
     def dist(self, x, y):
         return math.hypot(self.x - x, self.y - y)
 
     def as_dict(self, now, visible_s):
+        d = self._as_dict(now, visible_s)
+        if self.who_score is not None and now - self.who_at <= WHO_TTL_S:
+            d["who"], d["who_score"] = self.who, round(self.who_score, 2)
+        return d
+
+    def _as_dict(self, now, visible_s):
         return {"id": self.id, "name": self.name, "x": round(self.x, 3), "y": round(self.y, 3), "z": round(self.z, 3),
                 "conf": round(self.conf, 2), "hits": self.hits, "size": round(self.size, 2),
                 "age_s": round(now - self.first_seen, 1), "unseen_s": round(now - self.last_seen, 1),
@@ -56,7 +65,8 @@ class TrackBook:
         return self.dynamic_gate_m if name in DYNAMIC else self.gate_m
 
     def update(self, dets, now, source="yolo", weight=1):
-        """dets: [(name, x, y, z, conf)] in the map frame (size optional as a 6th item). Returns the tracks touched.
+        """dets: [(name, x, y, z, conf)] in the map frame (size optional as a 6th item, and a 7th: the person Re-ID
+        judgement (who, score), who being "" for a person who is not the one asked for). Returns the tracks touched.
         weight: hits one detection counts for (a deliberate one-shot query, e.g. Florence-2, passes min_hits: it confirms at once)."""
         pairs = []
         for di, d in enumerate(dets):
@@ -76,16 +86,23 @@ class TrackBook:
             used_d.add(di)
             used_t.add(id(t))
             self._merge(t, dets[di], now, source, weight)
+            self._tag(t, dets[di], now)
             touched.append(t)
         for di, d in enumerate(dets):
             if di in used_d or d[4] < self.min_conf:
                 continue
             t = Track(self._next, d[0], d[1], d[2], d[3], d[4], now, source, d[5] if len(d) > 5 else 0.3)
             t.hits = weight
+            self._tag(t, d, now)
             self._next += 1
             self.tracks.append(t)
             touched.append(t)
         return touched
+
+    @staticmethod
+    def _tag(t, d, now):
+        if len(d) > 6 and d[6]:
+            t.who, t.who_score, t.who_at = str(d[6][0]), float(d[6][1]), now
 
     def _merge(self, t, d, now, source, weight=1):
         a = self.dynamic_alpha if t.name in DYNAMIC else self.alpha

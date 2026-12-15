@@ -14,6 +14,7 @@ No torch: the YOLOv5 scale_boxes and the box drawing are re-implemented with num
 Not ported: auto_nav_mode (a demo that published /cmd_vel from detections; motion does not belong here).
 """
 import json
+import sys
 import threading
 import time
 import urllib.request
@@ -28,6 +29,7 @@ from vision_msgs.msg import (Detection2D, Detection2DArray, Detection3D, Detecti
                              ObjectHypothesisWithPose)
 
 from .logic.geometry import box_to_camera, letterbox, scale_boxes
+from .logic.reid import ReidWorker, parse_target
 from .rosutil import (LATCHED, RELIABLE_1, SENSOR, declare_intrinsics, depth_to_m, image_to_bgr,
                       k_from_camera_info, load_intrinsics)
 
@@ -56,6 +58,8 @@ class YoloDetector(Node):
         self.depth_percentile = float(p("depth_percentile", 20.0).value)
         self.ignore = {c.strip().lower() for c in str(p("ignore_classes", DEFAULT_IGNORE).value).split(",")
                        if c.strip()}
+        self.reid_dir = p("reid_package_dir", "/opt/person_reid_pkg").value   # holds the person_reid package
+        self.reid = None
         declare_intrinsics(self)
         self.K, src = load_intrinsics(self, self.get_logger(), fallback_default=True)
         self.get_logger().info("[YOLO] intrinsics from %s: fx %.1f fy %.1f cx %.1f cy %.1f"
@@ -75,6 +79,9 @@ class YoloDetector(Node):
         self.create_subscription(rgb_type, self.rgb_topic, self._on_image, SENSOR)
         self.create_subscription(Image, self.depth_topic, self._on_depth, SENSOR)
         self.create_subscription(Float32, "/yolo/set_conf", self._set_conf, RELIABLE_1)
+        # person Re-ID is off until a target arrives: {"name", "model_id", "gallery": [base64 float32 x 512]} (or {} to stop)
+        self.create_subscription(String, "/person_reid/target", self._on_reid_target, LATCHED)
+        self.reid_status_pub = self.create_publisher(String, "/person_reid/status", LATCHED)
         self.det_pub = self.create_publisher(Detection2DArray, "/yolo_detections", 1)
         self.det3d_pub = self.create_publisher(Detection3DArray, "/yolo_detections_3d", 1)
         self.debug_pub = self.create_publisher(Image, "/yolo_debug_image", 1)
@@ -128,6 +135,36 @@ class YoloDetector(Node):
         self.names_pub.publish(String(data=json.dumps({str(k): str(v) for k, v in self.names.items()})))
         self.get_logger().info("YOLO detector (service %s) ready with %d classes" % (self.url, len(self.names)))
 
+    def _reid_status(self, error=""):
+        r = self.reid
+        self.reid_status_pub.publish(String(data=json.dumps(
+            {"target": r.name if r else "", "ready": bool(r and r.active and not error), "error": error,
+             "ms_per_crop": round(r.last_ms) if r else 0})))
+
+    def _on_reid_target(self, msg):
+        """Start looking for a person by appearance (the node does nothing for it until now), or stop."""
+        try:
+            doc = json.loads(msg.data or "{}")
+            if not doc:
+                if self.reid:
+                    self.reid.clear()
+                self._reid_status()
+                return
+            if self.reid_dir and self.reid_dir not in sys.path:
+                sys.path.insert(0, self.reid_dir)
+            import person_reid   # the package of dm-voice_robot_demo (mounted into the container); OpenCV runs it
+            name, gallery = parse_target(doc, person_reid.MODEL_ID)
+            if self.reid is None:
+                self.reid = ReidWorker(person_reid.embed)
+            self.reid.set_target(name, gallery)
+            self.get_logger().info("[ReID] looking for %s (%d vectors)" % (name, len(gallery)))
+            self._reid_status()
+        except Exception as e:  # noqa: BLE001  (no package, no weights, a gallery of another model...: say why, stay off)
+            self.get_logger().warn("[ReID] cannot look for the person: %s" % e)
+            if self.reid:
+                self.reid.clear()
+            self._reid_status(str(e)[:160])
+
     def _infer(self, lb):
         t = time.time()
         req = urllib.request.Request(
@@ -173,6 +210,8 @@ class YoloDetector(Node):
         depth = self.depth_image
         draw = img.copy()
         boxes = scale_boxes(lb.shape[:2], [r[:4] for r in rows], img.shape) if rows else []
+        reid = self.reid if self.reid is not None and self.reid.active else None
+        people = []
         for (x1, y1, x2, y2), r in reversed(list(zip(boxes, rows))):   # same order as their reversed(det)
             conf, cls = float(r[4]), int(r[5])
             label = self.names.get(cls, str(cls))
@@ -189,6 +228,8 @@ class YoloDetector(Node):
             cv2.rectangle(draw, (x1, y1), (x2, y2), (56, 56, 255), 2)
             cv2.putText(draw, "%s %.2f" % (label, conf), (x1, max(12, y1 - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
                         (56, 56, 255), 2)
+            if reid is not None and label.lower() == "person":
+                people.append((x1, y1, x2, y2))
             if depth is None:
                 continue
             if depth.shape[:2] != (h0, w0):
@@ -201,6 +242,10 @@ class YoloDetector(Node):
             X, Y, Z, dm = p
             d3 = Detection3D()
             d3.results.append(make_hypothesis(cls, conf))
+            if reid is not None and label.lower() == "person":
+                tag = reid.tag((x1, y1, x2, y2))
+                if tag:
+                    d3.id = "%s|%.3f" % tag   # the Re-ID judgement of this person: the tracker puts it on the track
             d3.bbox.center.position.x = X
             d3.bbox.center.position.y = Y
             d3.bbox.center.position.z = Z
@@ -208,6 +253,8 @@ class YoloDetector(Node):
             d3.bbox.size.y = max(0.01, (y2 - y1) * dm / 800.0)
             d3.bbox.size.z = 0.01
             det3d_msg.detections.append(d3)
+        if reid is not None and people:
+            reid.submit(img, people)
         self.det_pub.publish(det_msg)
         if det3d_msg.detections:
             self.det3d_pub.publish(det3d_msg)
