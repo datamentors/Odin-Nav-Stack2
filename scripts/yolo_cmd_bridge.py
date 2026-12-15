@@ -45,7 +45,7 @@ def _env_f(name, default):
         return float(default)
 
 
-STANDOFF_GO = _env_f("STANDOFF_GO", 0.8)            # go N / go F1 to an object: goal this far in front of it
+STANDOFF_GO = _env_f("STANDOFF_GO", 1.5)            # go N / go F1 to an object: goal this far in front of it
 # 3 Dec (demo feedback): "go to a person" ended < 1 m from them, too close for a person and for the camera to keep
 # them in view. A person gets a wider standoff than a chair.
 STANDOFF_GO_PERSON = _env_f("STANDOFF_GO_PERSON", 1.5)
@@ -62,13 +62,13 @@ FOLLOW_MANUAL_PERIOD = 0.5  # the manual-takeover thresholds below are per this 
 FOLLOW_FRESH_SEC = 0.8      # a detection older than this is NOT "seeing" the person
 FOLLOW_JUMP_M = 0.8         # once locked, an estimate farther than this from the person is another object
 FOLLOW_EMA = 0.6            # smoothing of the person position (weight of the new measurement)
-# v3 (17 Nov, after the first tests: it moved in jerks / barely moved). NeuPAN stops 0.45 m BEFORE any goal
-# (arrive_threshold), so a goal must be >= 0.6 m ahead to make it walk at all.
+# v3 (17 Nov, after the first tests: it moved in jerks / barely moved). NeuPAN stops 0.6 m (was 0.45) BEFORE any goal
+# (arrive_threshold), so a goal must be >= 0.8 m ahead to make it walk at all.
 # v4 (3 Dec, demo feedback): v3 stopped ~1.25 m from the person's centre measured from the robot's centre, i.e. the
 # camera (0.30 m ahead of the centre) ended < 1 m from the person: one step to the side and they left the picture.
 # All distances are robot centre -> person centre.
 FOLLOW_GAP = _env_f("FOLLOW_GAP", 1.3)            # goal 1.3 m before the person -> NeuPAN stops ~1.75 m from them
-FOLLOW_START_AHEAD = _env_f("FOLLOW_START_AHEAD", 0.6)  # start walking when the goal is >= 0.6 m ahead (person >= ~1.9 m)...
+FOLLOW_START_AHEAD = _env_f("FOLLOW_START_AHEAD", 0.8)  # start walking when the goal is >= 0.8 m ahead (person >= ~2.1 m)...
 FOLLOW_KEEP_AHEAD = _env_f("FOLLOW_KEEP_AHEAD", 0.2)    # ...and keep updating it while >= 0.2 m ahead
 FOLLOW_STOP_M = _env_f("FOLLOW_STOP_M", 1.4)      # person closer than this -> STOP at once
 # v4: turn sooner and more often, so the person stays near the middle of the picture (v3: 25 deg, 1.5 s pause).

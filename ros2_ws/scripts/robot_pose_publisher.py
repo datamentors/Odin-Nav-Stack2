@@ -19,7 +19,7 @@ class RobotPosePublisher(Node):
         super().__init__("robot_pose_publisher")
         self.map_frame = self.declare_parameter("map_frame", "map").value
         self.base_frame = self.declare_parameter("base_frame", "base_link").value
-        rate = float(self.declare_parameter("rate_hz", 5.0).value)
+        rate = float(self.declare_parameter("rate_hz", 10.0).value)
         self.max_age = float(self.declare_parameter("max_age_s", 3.0).value)
         self.buffer = Buffer()
         self.listener = TransformListener(self.buffer, self)
