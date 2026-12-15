@@ -12,6 +12,8 @@
 #                            small objects the whole image missed; for classes YOLO knows, YOLOv5l (GPU service :8750)
 #                            must confirm each one; others are marked "?" (unverified)
 #   describe 3            -> describes object #3 of the last search (Florence-2 caption of that crop)
+#   scene                 -> "Scene: <one detailed caption of the whole camera image>" (what the G1 / Go2 supervisors
+#                            answer to "what do you see"); does not touch the numbered list
 #   show                  -> publishes the last numbered image again and repeats the list
 #   check chair           -> the old checklist answer: "Is there a chair" + "How many chair"
 #   all                   -> ~/perception_test/checklist.yaml (full checklist; env FLORENCE_CHECKLIST)
@@ -343,6 +345,15 @@ def describe(n):
     return "#%d %s, %s, row %d:\n  %s\n(image taken %.0f s ago)" % (o["n"], o["name"], o["direction"], o["row"], cap, age)
 
 
+def scene(img_path=None):
+    """One caption of the whole current camera image. Leaves LAST (the numbered search) alone."""
+    t = time.time()
+    with LOCK:
+        rgb, _ = grab_rgb(img_path)
+        cap = BACKEND.caption(np.ascontiguousarray(rgb), length="detailed")
+    return "Scene: %s\n(%.1f s)" % (" ".join(str(cap).split()), time.time() - t)
+
+
 def show():
     if not LAST.get("objects") and not LAST.get("phrase"):
         return "Nothing searched yet. Send a word, e.g. chair."
@@ -394,7 +405,7 @@ def run(q, img_path=None):
     parts = low.split()
     if low in ("", "help"):
         return ("Send an English word to find and number objects (chair, table, person, cup ...).\n"
-                "Then: far <word> (looks farther, ~12 s) | describe N | show | check <word> | all")
+                "Then: far <word> (looks farther, ~12 s) | describe N | scene | show | check <word> | all")
     if low == "all" or low.endswith((".yaml", ".yml", ".json")):
         return checklist(q)
     if parts[0] == "far" and len(parts) > 1:
@@ -403,6 +414,8 @@ def run(q, img_path=None):
         return checklist(q[6:].strip())
     if len(parts) == 2 and parts[0] in ("describe", "desc") and parts[1].lstrip("#").isdigit():
         return describe(int(parts[1].lstrip("#")))
+    if low == "scene":
+        return scene(img_path)
     if low in ("show", "list", "last"):
         return show()
     return find(q, img_path)
