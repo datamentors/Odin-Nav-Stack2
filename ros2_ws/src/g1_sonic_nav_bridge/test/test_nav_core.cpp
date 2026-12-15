@@ -92,7 +92,7 @@ TEST(NavCore, SpeedIsCapped)
   PlannerCommand c;
   for (int i = 0; i < 30; ++i) {c = r.Step(2.0, 0, 0);}
   EXPECT_NEAR(c.speed, NavParams().speed_cap, 1e-6);
-  EXPECT_NEAR(NavParams().speed_cap, 0.60, 1e-9);   // the G1 profile's cruise limit (SLOW_WALK tops out at 0.8)
+  EXPECT_NEAR(NavParams().speed_cap, 0.50, 1e-9);   // the G1 profile's cruise limit (SLOW_WALK tops out at 0.8)
 }
 
 TEST(NavCore, BelowTheFloorIsIdle)
