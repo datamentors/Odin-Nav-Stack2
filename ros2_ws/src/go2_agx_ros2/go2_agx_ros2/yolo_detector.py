@@ -80,7 +80,7 @@ class YoloDetector(Node):
         self.create_subscription(Image, self.depth_topic, self._on_depth, SENSOR)
         self.create_subscription(Float32, "/yolo/set_conf", self._set_conf, RELIABLE_1)
         # person Re-ID is off until a target arrives: {"name", "model_id", "gallery": [base64 float32 x 512]} (or {} to stop)
-        self.create_subscription(String, "/person_reid/target", self._on_reid_target, LATCHED)
+        self.create_subscription(String, "/person_reid/target", self._on_reid_target, RELIABLE_1)
         self.reid_status_pub = self.create_publisher(String, "/person_reid/status", LATCHED)
         self.det_pub = self.create_publisher(Detection2DArray, "/yolo_detections", 1)
         self.det3d_pub = self.create_publisher(Detection3DArray, "/yolo_detections_3d", 1)
