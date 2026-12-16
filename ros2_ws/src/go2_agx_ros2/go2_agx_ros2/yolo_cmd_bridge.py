@@ -62,7 +62,7 @@ def _env_f(name, default):
 
 # The values, names and reasons are those of the ROS 1 bridge (scripts/yolo_cmd_bridge.py, v4 of 3 Dec and v5 of
 # 11 Dec): read its comments. All distances are robot centre -> person centre.
-STANDOFF_GO = _env_f("STANDOFF_GO", 0.8)
+STANDOFF_GO = _env_f("STANDOFF_GO", 1.5)
 STANDOFF_GO_PERSON = _env_f("STANDOFF_GO_PERSON", 1.5)
 LOST_SEC, ASSOC_M = 4.0, 1.5
 FOLLOW_HZ = max(1.0, min(10.0, _env_f("FOLLOW_HZ", 5.0)))
@@ -72,7 +72,7 @@ FOLLOW_FRESH_SEC = 0.8
 FOLLOW_JUMP_M = 0.8
 FOLLOW_EMA = 0.6
 FOLLOW_GAP = _env_f("FOLLOW_GAP", 1.3)
-FOLLOW_START_AHEAD = _env_f("FOLLOW_START_AHEAD", 0.6)
+FOLLOW_START_AHEAD = _env_f("FOLLOW_START_AHEAD", 0.8)
 FOLLOW_KEEP_AHEAD = _env_f("FOLLOW_KEEP_AHEAD", 0.2)
 FOLLOW_STOP_M = _env_f("FOLLOW_STOP_M", 1.4)
 FOLLOW_TURN_DEG = _env_f("FOLLOW_TURN_DEG", 15.0)

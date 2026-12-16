@@ -29,7 +29,7 @@ ons2_prepare_odin_reloc_config "${ODIN_CONTROL_CONFIG}" "" 1
 ons2_require_tmux
 ons2_new_session "${SESSION}" odin
 
-ENV_PREFIX="source /opt/ros/jazzy/setup.bash && source ${REPO_ROOT}/ros2_ws/install/setup.bash && export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-98} && export PYTHONPATH=${REPO_ROOT}/scripts/lib:${PYTHONPATH:-}"
+ENV_PREFIX="source /opt/ros/${ONS2_ROS_DISTRO:-jazzy}/setup.bash && source ${REPO_ROOT}/ros2_ws/install/setup.bash && export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-98} && export PYTHONPATH=${REPO_ROOT}/scripts/lib:${PYTHONPATH:-}"
 
 if [[ "${MOCK_ODIN}" -eq 1 ]]; then
   ODIN_PROC_PATTERN="mock_odin_driver"

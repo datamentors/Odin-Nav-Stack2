@@ -56,10 +56,10 @@ ons2_source_ros1() {
 }
 
 ons2_source_ros2() {
-  [[ -f /opt/ros/jazzy/setup.bash ]] || ons2_fail "ROS2 Jazzy not found"
+  [[ -f /opt/ros/${ONS2_ROS_DISTRO:-jazzy}/setup.bash ]] || ons2_fail "ROS2 ${ONS2_ROS_DISTRO:-jazzy} not found"
   [[ -f "${REPO_ROOT}/ros2_ws/install/setup.bash" ]] || ons2_fail "ROS2 workspace not built"
   set +u
-  source /opt/ros/jazzy/setup.bash || ons2_fail "failed to source ROS2"
+  source /opt/ros/${ONS2_ROS_DISTRO:-jazzy}/setup.bash || ons2_fail "failed to source ROS2"
   source "${REPO_ROOT}/ros2_ws/install/setup.bash" || ons2_fail "failed to source ROS2 workspace"
   set -u
   export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-98}"
